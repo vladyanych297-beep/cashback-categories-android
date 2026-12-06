@@ -33,8 +33,9 @@ import java.util.Locale;
 public final class LentaActivity extends Activity {
     private static final String HISTORY = "https://lenta.com/my-account/order/";
     private static final String CATEGORIES = "https://lenta.com/my-account/loyalty-select/";
+    private static final String LOYALTY = "https://lenta.com/my-account-mobile/loyalty/";
     private static final String PREFS = "local_history_v1";
-    private enum Phase { IDLE, HISTORY, DETAIL, CATEGORIES, VERIFY }
+    private enum Phase { IDLE, AUTH, HISTORY, DETAIL, CATEGORIES, VERIFY, CHECK_SAVED }
 
     private final Handler handler = new Handler();
     private Phase phase = Phase.IDLE;
@@ -55,26 +56,36 @@ public final class LentaActivity extends Activity {
     private int emptyHistoryPolls = 0;
     private String historyDiagnostic = "";
     private boolean evaluating = false;
+    private long evaluationId;
+    private boolean saveVerificationReloaded;
+    private int unauthorizedPolls;
     private boolean showingBrowser = false;
     private java.time.LocalDate dashboardDate;
+    private boolean categoriesReadOnly;
+    private SyncJournal journal;
+    private JSONObject pendingSummary;
+    private int detailRetries, failedReceipts;
+    private boolean historyComplete;
+    private String approvedPeriod = "";
 
     private static final String HISTORY_JS = "(function(){" +
+            "var visible=function(e){if(!e.getBoundingClientRect)return true;var r=e.getBoundingClientRect();return r.width>0&&r.height>0};" +
             "var body=document.body?document.body.innerText:'';" +
-            "var tab=Array.from(document.querySelectorAll('[role=tab]')).find(function(e){return ['Магазины','Магазин'].indexOf(e.textContent.trim())>=0});" +
+            "var tab=Array.from(document.querySelectorAll('[role=tab]')).find(function(e){return visible(e)&&['Магазины','Магазин'].indexOf(e.textContent.trim())>=0});" +
             "if(!tab)tab=Array.from(document.querySelectorAll('button.segment,[role=tablist] button,[role=tablist] a,[role=tablist] span')).find(function(e){return ['Магазины','Магазин'].indexOf(e.textContent.trim())>=0 && e.children.length===0});" +
             "var shop=tab&&(tab.closest('[role=tab],button,a')||tab);" +
             "var active=!!shop&&(shop.getAttribute('aria-selected')==='true'||shop.getAttribute('aria-current')==='page'||" +
             "shop.getAttribute('data-state')==='active'||/(^|[^a-z])(active|selected)($|[^a-z])/i.test(shop.className||''));" +
             "if(shop&&!window.__lentaCashbackShopClicked){window.__lentaCashbackShopClicked=true;if(!active){shop.click();" +
             "return JSON.stringify({ready:false,switching:true,shopFound:true,count:0,more:false,empty:false})}};" +
-            "var cards=document.querySelectorAll('.purchases-item');" +
-            "var links=Array.from(document.querySelectorAll('a[href*=\"/order/shop/\"]')).filter(function(e,i,a){return a.findIndex(function(x){return x.href===e.href})===i});" +
+            "var cards=Array.from(document.querySelectorAll('.purchases-item')).filter(visible);" +
+            "var links=Array.from(document.querySelectorAll('a[href*=\"/order/shop/\"]')).filter(visible).filter(function(e,i,a){return a.findIndex(function(x){return x.href===e.href})===i});" +
             "var source=cards.length?'cards':links.length?'links':'none';" +
             "var count=source==='cards'?cards.length:links.length;" +
             "if(!count&&shop&&window.__lentaCashbackShopClicked&&!window.__lentaCashbackHistoryScrolled){" +
             "window.__lentaCashbackHistoryScrolled=true;window.scrollTo(0,document.body.scrollHeight);" +
             "return JSON.stringify({ready:false,scrolling:true,shopFound:true,count:0})};" +
-            "var more=Array.from(document.querySelectorAll('button')).some(function(b){return b.textContent.trim()==='Показать ещё'});" +
+            "var more=Array.from(document.querySelectorAll('button')).some(function(b){return visible(b)&&b.textContent.trim()==='Показать ещё'});" +
             "return JSON.stringify({ready:body.indexOf('История покупок')>=0,count:count,source:source,more:more," +
             "shopFound:!!shop,shopClicked:!!window.__lentaCashbackShopClicked," +
             "shopActive:active||!!shop&&(shop.getAttribute('aria-selected')!=='false')," +
@@ -91,13 +102,7 @@ public final class LentaActivity extends Activity {
             "url:location.href.replace('/my-account-mobile/','/my-account/'),date:(location.href.match(/20[0-9]{2}-[0-9]{2}-[0-9]{2}/)||[])[0]||''," +
             "items:items,paid:items.reduce(function(a,x){return a+x.paid},0),base:get('Товары без карты Лента'),saving:get('Экономия с Лентой')});" +
             "})()";
-    private static final String CATEGORIES_JS = "(function(){" +
-            "var heading=(document.body.innerText.match(/Выберите 5 категорий кешбэка на[^\\n]*/)||[])[0]||'';" +
-            "var cards=Array.from(document.querySelectorAll('.favorites-categories-list-page-category'));" +
-            "var items=cards.map(function(e){var m=e.innerText.match(/([0-9]+)%\\s*([^\\n]+)/);" +
-            "return m?{rate:Number(m[1]),name:m[2].trim()}:null}).filter(Boolean);" +
-            "return JSON.stringify({ready:items.length>0,month:heading,items:items});" +
-            "})()";
+    private String categoriesScript() { return AppUi.raw(this, "lenta_categories"); }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -107,10 +112,12 @@ public final class LentaActivity extends Activity {
             categories = new JSONArray(prefs().getString(PREFS + "_categories", "[]"));
             categoryMonth = prefs().getString(PREFS + "_month", "");
             categoriesChecked = prefs().getString(PREFS + "_checked", "");
-        } catch (Exception ignored) {}
+            categoriesReadOnly = prefs().getBoolean(PREFS + "_read_only", false);
+        } catch (Exception error) { AppUi.storageError(this); return; }
+        journal=new SyncJournal(prefs(),"lenta_",1);
+        journal.recover();historyComplete=journal.complete();
         makeUi();
         renderDashboard();
-        web.loadUrl(HISTORY);
     }
 
     private void makeUi() {
@@ -121,7 +128,7 @@ public final class LentaActivity extends Activity {
             view.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(root);
+        AppUi.compactContent(this, root);
         getWindow().setStatusBarColor(Color.rgb(0, 78, 170));
 
         TextView title = new TextView(this);
@@ -132,22 +139,7 @@ public final class LentaActivity extends Activity {
         title.setBackgroundColor(Color.rgb(0, 78, 170));
         root.addView(title);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setPadding(dp(8), dp(6), dp(8), dp(4));
-        root.addView(actions);
-        addButton(actions, "Обзор", new View.OnClickListener() {
-            @Override public void onClick(View v) { showDashboard(); }
-        });
-        addButton(actions, "Войти в Ленту", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                phase = Phase.IDLE;
-                showBrowser();
-                web.loadUrl(HISTORY);
-            }
-        });
-        addButton(actions, "Обновить", new View.OnClickListener() {
-            @Override public void onClick(View v) { startSync(); }
-        });
+        AppUi.storeActions(this,root,()->navigate(true),()->navigate(false),()->openLoginPage(false),this::startSync);
 
         status = new TextView(this);
         status.setPadding(dp(16), dp(4), dp(16), dp(8));
@@ -181,14 +173,33 @@ public final class LentaActivity extends Activity {
                 String host = uri.getHost();
                 if ("https".equalsIgnoreCase(uri.getScheme()) && host != null &&
                         (host.equals("lenta.com") || host.endsWith(".lenta.com"))) return false;
-                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                AppUi.openExternal(LentaActivity.this, uri);
                 return true;
             }
             @Override public void onPageFinished(WebView view, String url) { scheduleTick(800); }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if(phase==Phase.IDLE && !showingBrowser)return;
+                if (request.isForMainFrame()) {
+                    journal.interrupt("Не удалось загрузить сайт Ленты. Проверьте соединение и повторите загрузку.");
+                    phase = Phase.IDLE; evaluating = false; handler.removeCallbacks(ticker);
+                    say("Не удалось загрузить сайт Ленты. Проверьте соединение. Сохранённые чеки доступны в обзоре."); showDashboard();
+                }
+            }
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-                if (request.isForMainFrame() && response.getStatusCode() == 403) {
-                    phase = Phase.IDLE;
-                    say("Лента ответила 403 во встроенном браузере. Вход на этом устройстве пока недоступен.");
+                if(phase==Phase.IDLE && !showingBrowser)return;
+                if(request.isForMainFrame() && response.getStatusCode()==401){
+                    if(phase!=Phase.IDLE){
+                        // Some store pages return 401 before their normal session refresh completes.
+                        // Let the page hydrate; the login gate and parsers verify the actual result.
+                        unauthorizedPolls=1;evaluationId++;evaluating=false;showBrowser();
+                        say("Проверяю вход после ответа сайта…");scheduleTick(1200);
+                    } else {journal.interrupt("Сайт требует повторный вход.");say("Войдите в личный кабинет, затем нажмите «Обновить».");showBrowser();}
+                    return;
+                }
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) {
+                    journal.interrupt("Сайт Ленты ответил HTTP "+response.getStatusCode()+". Повторите загрузку позже.");
+                    phase = Phase.IDLE; evaluating = false; handler.removeCallbacks(ticker);
+                    say("Сайт Ленты ответил HTTP "+response.getStatusCode()+". Сохранённые чеки доступны в обзоре.");
                     showDashboard();
                 }
             }
@@ -223,6 +234,20 @@ public final class LentaActivity extends Activity {
     private void say(String message) { status.setText(message); }
 
     private void startSync() {
+        evaluationId++;unauthorizedPolls=0;
+        journal.attempt();
+        reviewRequested = false;
+        phase = Phase.AUTH;
+        evaluating = false;
+        attempts = 0;
+        showBrowser();
+        say("Проверяю вход в личный кабинет Ленты…");
+        web.loadUrl(CATEGORIES);
+        scheduleTick(1000);
+    }
+
+    private void beginSync() {
+        journal.begin();historyComplete=false;failedReceipts=0;detailRetries=0;
         reviewRequested = false;
         phase = Phase.HISTORY;
         targetIndex = -1;
@@ -246,28 +271,64 @@ public final class LentaActivity extends Activity {
 
     private void tick() {
         if (phase == Phase.IDLE || evaluating) return;
+        if(unauthorizedPolls>0 && ++unauthorizedPolls>12){unauthorizedPolls=0;openLoginPage(false);return;}
+        if (phase == Phase.CHECK_SAVED && attempts >= 30) { phase = Phase.IDLE; say("Сохранение не подтверждено. Проверьте выбранные категории на сайте Ленты; повторного сохранения не выполнялось."); return; }
         if (++attempts > 120) {
-            phase = Phase.IDLE;
-            say("Не удалось прочитать страницу: " + historyDiagnostic + ". Проверьте вкладку «Магазины» и попробуйте снова.");
+            stopSync("Не удалось прочитать страницу: " + historyDiagnostic + ". Повторите загрузку; проверенные чеки сохранены.");
+            showDashboard();
             return;
         }
         String url = web.getUrl();
         if (!isAccountUrl(url)) {
-            phase = Phase.IDLE;
-            say("Завершите вход в Ленту, затем нажмите «Обновить».");
+            if (url == null || "about:blank".equals(url)) { scheduleTick(900); return; }
+            openLoginPage(false);
             return;
         }
         evaluating = true;
-        if (phase == Phase.HISTORY) evalJson(HISTORY_JS, new Result() {
+        evalJson(AppUi.raw(this, "login_gate"), auth -> {
+            if (auth.optBoolean("loginRequired")) { openLoginPage(auth.optBoolean("formVisible")); return; }
+            readCurrentPage();
+        });
+    }
+
+    private void openLoginPage(boolean formAlreadyVisible) {
+        boolean checkingSaved = phase == Phase.CHECK_SAVED;
+        unauthorizedPolls=0;
+        journal.interrupt("Для продолжения требуется вход в личный кабинет.");
+        phase = Phase.IDLE;
+        evaluating = false;
+        reviewRequested = false;
+        confirmedNames = null;
+        handler.removeCallbacks(ticker);
+        showBrowser();
+        say((checkingSaved ? "Сохранение не подтверждено. " : "") + "Войдите в личный кабинет Ленты, затем нажмите «Обновить».");
+        if (!formAlreadyVisible) AppUi.openLogin(this, web, handler, "https://lenta.com/", () -> phase == Phase.IDLE);
+    }
+
+    private void readCurrentPage() {
+        if (phase == Phase.IDLE) return;
+        evaluating = true;
+        if (phase == Phase.AUTH) evalJson("window.__esiInspectOnly=true;" + categoriesScript(), data -> {
+            if (data.optBoolean("ready")){unauthorizedPolls=0;beginSync();}
+            else if (attempts >= 8) openLoginPage(false);
+            else scheduleTick(900);
+        });
+        else if (phase == Phase.HISTORY) evalJson(HISTORY_JS, new Result() {
             @Override public void accept(JSONObject data) { processHistory(data); }
         });
         else if (phase == Phase.DETAIL) evalJson(DETAIL_JS, new Result() {
             @Override public void accept(JSONObject data) { processDetail(data); }
         });
-        else if (phase == Phase.CATEGORIES) evalJson(CATEGORIES_JS, new Result() {
+        else if (phase == Phase.CATEGORIES) evalJson(categoriesScript(), new Result() {
             @Override public void accept(JSONObject data) { processCategories(data); }
         });
-        else if (phase == Phase.VERIFY) evalJson(CATEGORIES_JS, this::verifyConfirmedCategories);
+        else if (phase == Phase.VERIFY) evalJson(categoriesScript(), this::verifyConfirmedCategories);
+        else if (phase == Phase.CHECK_SAVED) {
+            String month = java.time.YearMonth.parse(approvedPeriod).format(
+                    java.time.format.DateTimeFormatter.ofPattern("LLLL", java.util.Locale.forLanguageTag("ru")));
+            String summary = AppUi.raw(this, "lenta_saved").replace("__MONTH__", JSONObject.quote(month));
+            evalJson(summary, this::checkSavedCategories);
+        }
     }
 
     private static boolean isAccountUrl(String url) {
@@ -280,8 +341,17 @@ public final class LentaActivity extends Activity {
 
     private interface Result { void accept(JSONObject data); }
     private void evalJson(String script, final Result callback) {
+        final Phase requested = phase;
+        final long requestId=++evaluationId;
+        handler.postDelayed(()->{
+            if(requestId==evaluationId && evaluating && phase==requested && phase!=Phase.IDLE){
+                evaluationId++;evaluating=false;scheduleTick(900);
+            }
+        },12000);
         web.evaluateJavascript(script, value -> {
+            if(requestId!=evaluationId)return;
             evaluating = false;
+            if (phase != requested || isFinishing() || isDestroyed()) return;
             try {
                 Object inner = new JSONTokener(value).nextValue();
                 callback.accept(new JSONObject((String)inner));
@@ -304,6 +374,8 @@ public final class LentaActivity extends Activity {
             return;
         }
         if (!data.optBoolean("ready")) { scheduleTick(900); return; }
+        unauthorizedPolls=0;
+        prefs().edit().putBoolean("history_limit_three_months", data.optBoolean("limit")).apply();
         int count = data.optInt("count");
         boolean more = data.optBoolean("more");
         historyDiagnostic = "вкладка «Магазины»: " + (data.optBoolean("shopFound") ? "найдена" : "не найдена")
@@ -316,7 +388,7 @@ public final class LentaActivity extends Activity {
         }
         if (more && (targetIndex < 0 || count <= targetIndex)) {
             say("Загружаю историю: найдено чеков " + count + "…");
-            web.evaluateJavascript("(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){return x.textContent.trim()==='Показать ещё'});if(b)b.click()})()", null);
+            web.evaluateJavascript("(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){var r=x.getBoundingClientRect();return r.width>0&&r.height>0&&x.textContent.trim()==='Показать ещё'});if(b&&!b.disabled){b.scrollIntoView({block:'center'});b.click()}})()", null);
             scheduleTick(1300);
             return;
         }
@@ -329,66 +401,85 @@ public final class LentaActivity extends Activity {
                 }
             }
             receiptCount = count;
+            journal.found(count);
             targetIndex = 0;
             attempts = 0;
         }
-        if (targetIndex >= receiptCount) { openCategories(); return; }
+        if (targetIndex >= receiptCount) { finishImport(); return; }
         if (count <= targetIndex) { scheduleTick(900); return; }
         phase = Phase.DETAIL;
         say("Чек " + (targetIndex + 1) + " из " + receiptCount + "…");
+        evalJson(AppUi.raw(this,"lenta_summary").replace("__INDEX__",String.valueOf(targetIndex)),summary->{
+        pendingSummary=summary;
+        if(journal.reusable(summary,receipts)){journal.reused();advanceReceipt(false);return;}
         if ("links".equals(data.optString("source"))) {
-            web.evaluateJavascript("(function(){var a=Array.from(document.querySelectorAll('a[href*=\"/order/shop/\"]')).filter(function(e,i,all){return all.findIndex(function(x){return x.href===e.href})===i});if(a[" + targetIndex + "])a[" + targetIndex + "].click()})()", null);
+            web.evaluateJavascript("(function(){var a=Array.from(document.querySelectorAll('a[href*=\"/order/shop/\"]')).filter(function(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0}).filter(function(e,i,all){return all.findIndex(function(x){return x.href===e.href})===i});if(a[" + targetIndex + "])a[" + targetIndex + "].click()})()", null);
         } else {
-            web.evaluateJavascript("document.querySelectorAll('.purchases-item')[" + targetIndex + "].click()", null);
+            web.evaluateJavascript("Array.from(document.querySelectorAll('.purchases-item')).filter(function(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0})[" + targetIndex + "].click()", null);
         }
         scheduleTick(1100);
+        });
     }
 
     private void processDetail(JSONObject data) {
-        if (!data.optBoolean("ready")) { scheduleTick(850); return; }
-        String url = data.optString("url");
-        if (!url.contains("/order/shop/")) { scheduleTick(850); return; }
-        boolean exists = false;
-        for (int i = 0; i < receipts.length(); i++) {
-            if (url.equals(receipts.optJSONObject(i).optString("url"))) { exists = true; break; }
+        String url=data.optString("url");
+        boolean targetMatches=url.contains("/order/shop/") && (pendingSummary==null || pendingSummary.optString("actualUrl").isEmpty() || url.equals(pendingSummary.optString("actualUrl")));
+        if (!data.optBoolean("ready") || !targetMatches) {
+            if(attempts>=18){
+                if(++detailRetries<=2){attempts=0;phase=Phase.HISTORY;web.loadUrl(HISTORY);scheduleTick(1800);return;}
+                failedReceipts++;journal.failed();advanceReceipt();return;
+            }
+            scheduleTick(850);return;
         }
-        if (!exists) receipts.put(data);
-        prefs().edit().putString(PREFS + "_receipts", receipts.toString()).apply();
-        targetIndex++;
-        attempts = 0;
-        phase = Phase.HISTORY;
-        if (targetIndex >= receiptCount) openCategories();
-        else {
-            web.loadUrl(HISTORY);
-            scheduleTick(1100);
+        JSONArray refreshed=new JSONArray();boolean exists=false;
+        for(int i=0;i<receipts.length();i++){
+            JSONObject old=receipts.optJSONObject(i);
+            if(old!=null && url.equals(old.optString("url"))){refreshed.put(data);exists=true;}else if(old!=null)refreshed.put(old);
         }
+        if(!exists)refreshed.put(data);receipts=refreshed;
+        prefs().edit().putString(PREFS+"_receipts",receipts.toString()).apply();
+        journal.read(pendingSummary,data);advanceReceipt();
+    }
+    private void advanceReceipt(){advanceReceipt(true);}
+    private void advanceReceipt(boolean reload){
+        targetIndex++;attempts=0;detailRetries=0;phase=Phase.HISTORY;
+        if(targetIndex>=receiptCount)finishImport();else if(reload){web.loadUrl(HISTORY);scheduleTick(1100);}else scheduleTick(60);
+    }
+    private void finishImport(){
+        historyComplete=failedReceipts==0;journal.finish(historyComplete);openCategories();
     }
 
     private void openCategories() {
         phase = Phase.CATEGORIES;
         attempts = 0;
-        say("Считываю категории следующего месяца…");
+        say("Считываю доступные категории Ленты…");
         web.loadUrl(CATEGORIES);
         scheduleTick(1100);
     }
 
     private void processCategories(JSONObject data) {
         if (!data.optBoolean("ready")) { scheduleTick(900); return; }
+        unauthorizedPolls=0;
         categories = data.optJSONArray("items");
         if (categories == null) categories = new JSONArray();
         categoryMonth = data.optString("month");
+        categoriesReadOnly = data.optBoolean("readOnly");
         categoriesChecked = java.time.LocalDate.now().toString();
+        journal.categoriesChecked();
         prefs().edit()
                 .putString(PREFS + "_categories", categories.toString())
-                .putString(PREFS + "_month", categoryMonth).putString(PREFS + "_checked", categoriesChecked).apply();
+                .putString(PREFS + "_month", categoryMonth).putString(PREFS + "_checked", categoriesChecked)
+                .putBoolean(PREFS + "_read_only", categoriesReadOnly).apply();
         phase = Phase.IDLE;
-        say("Готово: рекомендации рассчитаны. Выбор требует вашего подтверждения.");
+        say(categoriesReadOnly ? "Действующие категории обновлены. Новый выбор пока недоступен." : "Готово: рекомендации рассчитаны. Выбор требует вашего подтверждения.");
         showDashboard();
         if (reviewRequested) { reviewRequested = false; reviewCategories(); }
     }
 
     private boolean categoriesFresh() { return CashbackPeriod.fresh(categoriesChecked, categoryMonth, java.time.LocalDate.now()); }
     private void reviewCategories() {
+        if(!historyComplete || !journal.complete()){say("Сначала завершите загрузку истории за 90 дней. Проверенные чеки сохранены.");return;}
+        if (categoriesReadOnly) { say("Лента показывает действующие категории. Новый выбор пока недоступен."); return; }
         if (!categoriesFresh()) { say("Период категорий не определён или устарел. Проверьте доступный период на сайте Ленты."); showBrowser(); return; }
         reviewedDate = java.time.LocalDate.now();
         reviewedSignature = CategoryConfirmation.signature(categories, categoryMonth, 5, reviewedDate);
@@ -399,59 +490,87 @@ public final class LentaActivity extends Activity {
     }
     private void verifyConfirmedCategories(JSONObject data) {
         if (!data.optBoolean("ready")) { scheduleTick(900); return; }
+        if (data.optBoolean("readOnly")) { reviewRequested = false; processCategories(data); return; }
         JSONArray current = data.optJSONArray("items");
         if (current == null || !reviewedDate.equals(java.time.LocalDate.now()) ||
                 !reviewedSignature.equals(CategoryConfirmation.signature(current, data.optString("month"), 5, java.time.LocalDate.now()))) {
             reviewRequested = true; processCategories(data); return;
         }
+        approvedPeriod = CashbackPeriod.key(data.optString("month"), java.time.LocalDate.now());
         phase = Phase.IDLE; applyRecommendedCategories(confirmedNames);
     }
     private void applyRecommendedCategories(JSONArray names) {
         say("Сохраняю подтверждённые категории Ленты…");
-        String script = "(function(names){" +
-                "if(window.__esiLentaApplied)return JSON.stringify({count:0,already:true});window.__esiLentaApplied=true;" +
-                "var norm=function(s){return(s||'').toLowerCase().replace(/\\s+/g,' ').trim()};" +
-                "var cards=Array.from(document.querySelectorAll('.favorites-categories-list-page-category'));var count=0;" +
-                "cards.forEach(function(card){var m=card.innerText.match(/([0-9]+)%\\s*([^\\n]+)/);if(!m)return;var wanted=names.some(function(name){return norm(name)===norm(m[2])});" +
-                "var box=card.querySelector('input[type=checkbox]');var selected=box?box.checked:card.getAttribute('aria-pressed')==='true'||card.getAttribute('aria-selected')==='true'||/(selected|checked)/i.test(card.className||'');" +
-                "if(wanted!==selected)card.click();if(wanted)count++});" +
-                "if(count===5)setTimeout(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){return /Выбрано\\s*5\\s*\\/\\s*5/.test(x.innerText)});if(b)b.click();" +
-                "setTimeout(function(){var c=Array.from(document.querySelectorAll('button')).find(function(x){return /^(Подтвердить|Сохранить)$/.test(x.innerText.trim())});if(c)c.click()},700)},700);" +
-                "return JSON.stringify({count:count})})(" + names.toString() + ")";
+        String script = AppUi.raw(this, "lenta_apply").replace("__NAMES__", names.toString());
         evaluating = true;
-        evalJson(script, data -> handler.postDelayed(() -> {
-            int count = data.optInt("count");
-            say(count == 5
-                    ? "Подтверждённые категории отправлены на сохранение. Проверьте выбор на сайте Ленты."
-                    : "Не удалось применить выбор; подтвердите категории на странице Ленты.");
+        evalJson(script, data -> {
+            if (data.optInt("count") != names.length()) {
+                phase = Phase.IDLE;
+                say("Выбор не отправлен: не удалось найти все подтверждённые категории на сайте Ленты.");
+                return;
+            }
+            phase = Phase.CHECK_SAVED; attempts = 0; saveVerificationReloaded = false;
+            say("Проверяю, приняла ли Лента подтверждённый выбор…");
+            scheduleTick(1000);
+        });
+    }
+
+    private void checkSavedCategories(JSONObject data) {
+        if (data.optBoolean("ready") && CategoryConfirmation.saved(data, confirmedNames, approvedPeriod)) {
+            reviewRequested = false;
+            phase = Phase.IDLE;
             showDashboard();
-        }, 2200));
+            say("Сохранение подтверждено: сайт показывает выбранные категории за " + approvedPeriod + ".");
+            return;
+        }
+        if (!saveVerificationReloaded && attempts >= 12) {
+            evaluating = true;
+            evalJson("JSON.stringify(window.__esiLentaApplied || {})", status -> {
+                String state = status.optString("state");
+                if ("not-sent".equals(state)) {
+                    phase = Phase.IDLE;
+                    say("Выбор не отправлен: кнопка сохранения на сайте Ленты не стала доступна.");
+                } else if ("confirmed".equals(state) || "submitted".equals(state) && attempts >= 20) {
+                    saveVerificationReloaded = true;
+                    web.loadUrl(LOYALTY);
+                    scheduleTick(1800);
+                } else scheduleTick(1200);
+            });
+        } else scheduleTick(1200);
     }
 
     private void renderDashboard() {
         if (dashboardBody == null) return;
         dashboardDate = java.time.LocalDate.now();
         dashboardBody.removeAllViews();
-        addText("Рекомендованные категории — Лента", 23, true);
-        addText("Для синхронизации войдите в личный кабинет на странице «Ленты» внутри приложения и нажмите «Обновить». Данные чеков хранятся только на этом телефоне.", 15, false);
+        addText(categoriesReadOnly ? "Действующие категории — Лента" : "Рекомендованные категории — Лента", 23, true);
+        addText("Для загрузки актуальных чеков и категорий нажмите «Обновить». Если потребуется вход, откроется личный кабинет Ленты. Данные хранятся только на этом устройстве.", 15, false);
         addText("Сохранено чеков: " + receipts.length() + ". Доступно категорий: " + categories.length() + ".", 15, false);
         if (!categoryMonth.isEmpty()) addText(categoryMonth, 16, true);
+        ImportStatusView.append(this,dashboardBody,journal,receipts,categoriesChecked,this::startSync);
 
         boolean fresh = categoriesFresh();
         if (!fresh) addText("Категории требуют обновления для текущего месяца. Старые ставки не используются для рекомендаций.", 15, true);
-        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rank(receipts, fresh ? categories : new JSONArray());
+        boolean historyReady=historyComplete && journal.complete();
+        if(!historyReady)addText("Рекомендации появятся после полной проверки истории. Нажмите «Повторить загрузку».",15,true);
+        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rank(receipts, fresh && historyReady ? categories : new JSONArray());
         int shown = 0;
+        double totalBenefit=0;
         for (RecommendationEngine.Recommendation r : ranked) {
-            if (shown >= 5 || r.spend <= 0) break;
+            if (!r.recommended) continue;
+            if (shown >= 5) break;
             shown++;
-            addText(shown + ". " + r.name + " — " + format(r.spend) + " ₽ за последние 90 дней", 17, true);
-            addText("Ставка " + format(r.rate) + "% · ожидаемый кешбэк ≈ " + format(r.score) + " ₽ · позиций в чеках: " + r.items, 13, false);
+            totalBenefit+=r.contribution;
+            addText(shown + ". " + r.name + " — " + money(r.spend) + " ₽ за последние 90 дней", 17, true);
+            addText("Ставка " + format(r.rate) + "% · вклад в набор ≈ " + money(r.contribution) + " ₽ · позиций в чеках: " + r.items, 13, false);
+            RecommendationDetails.add(this,dashboardBody,r,ranked,receipts,categories,5);
         }
+        if(shown>0)addText("Расчётная выгода набора на покупках за 90 дней: ≈ " + money(totalBenefit) + " ₽ без повторного учёта одного товара. Приоритет — сначала наиболее выгодные категории; доступность зависит от уровня Ленты.",14,false);
         if (shown == 0) addText("Пока нет данных для рекомендации. Откройте «Ленту» и обновите историю.", 16, false);
-        addText("Обновление рассчитывает рекомендации. Сохранение выбора выполняется после вашего подтверждения. История магазина ограничена последними тремя месяцами.", 14, false);
+        addText("Обновление рассчитывает рекомендации. Сохранение выбора выполняется после вашего подтверждения. Для анализа используются последние 90 календарных дней, включая сегодня; доступность чеков зависит от сайта магазина.", 14, false);
 
         Button select = new Button(this);
-        select.setText("Проверить и подтвердить выбор");
+        select.setText(categoriesReadOnly ? "Проверить доступность выбора" : "Установить категории кэшбэка");
         select.setAllCaps(false);
         select.setOnClickListener(v -> {
             reviewRequested = true;
@@ -462,19 +581,25 @@ public final class LentaActivity extends Activity {
             web.loadUrl(CATEGORIES);
             scheduleTick(1000);
         });
-        dashboardBody.addView(select, new LinearLayout.LayoutParams(-1, dp(54)));
-        Button refresh = new Button(this); refresh.setText("Обновить только категории"); refresh.setAllCaps(false);
+        select.setMinHeight(dp(54));
+        dashboardBody.addView(select, new LinearLayout.LayoutParams(-1, -2));
+        Button refresh = new Button(this); refresh.setText("Обновить категории кэшбэка из магазина"); refresh.setAllCaps(false);
         refresh.setOnClickListener(v -> { reviewRequested = false; showBrowser(); openCategories(); });
-        dashboardBody.addView(refresh, new LinearLayout.LayoutParams(-1, dp(54)));
-        PurchaseStatisticsView.append(this, dashboardBody, receipts, fresh ? categories : new JSONArray(),
-                getSharedPreferences("lenta_purchase_report_v1", MODE_PRIVATE),
-                java.time.LocalDate.now().minusDays(90), java.time.LocalDate.now());
+        refresh.setMinHeight(dp(54));
+        dashboardBody.addView(refresh, new LinearLayout.LayoutParams(-1, -2));
+        java.time.LocalDate today = java.time.LocalDate.now();
+        boolean siteLimit = prefs().getBoolean("history_limit_three_months", false);
+        PurchaseStatisticsView.addEntry(this, dashboardBody, "Лента", receipts, fresh ? categories : new JSONArray(),
+                SecurePreferences.open(this, "lenta_purchase_report_v1"), AnalysisWindow.start(today), today,
+                siteLimit ? today.minusMonths(3).plusDays(1) : null,
+                siteLimit ? "Лента показывает историю за последние три месяца." : "");
         addText("Неофициальное приложение. Не связано с «Лентой».", 12, false);
         addText("© 2026 ESI.Company", 12, false);
     }
 
     private String format(double value) { return String.format(new Locale("ru", "RU"), "%,.0f", value); }
-    private SharedPreferences prefs() { return getSharedPreferences("MainActivity", MODE_PRIVATE); }
+    private String money(double value) { return String.format(new Locale("ru", "RU"), "%,.2f", value); }
+    private SharedPreferences prefs() { return SecurePreferences.open(this, "MainActivity"); }
     private void addText(String text, int size, boolean strong) {
         TextView view = new TextView(this);
         view.setText(text);
@@ -484,23 +609,19 @@ public final class LentaActivity extends Activity {
         dashboardBody.addView(view, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    @Override public void onBackPressed() {
-        if (showingBrowser) {
-            if (phase != Phase.IDLE) {
-                phase = Phase.IDLE;
-                say("Обновление остановлено. Уже считанные чеки сохранены.");
-            }
-            showDashboard();
-        } else super.onBackPressed();
+    private void stopSync(String message){
+        journal.interrupt(message);unauthorizedPolls=0;evaluationId++;phase=Phase.IDLE;evaluating=false;reviewRequested=false;confirmedNames=null;
+        handler.removeCallbacks(ticker);say(message);
+    }
+    private void navigate(boolean leave){AppUi.navigateStore(this,phase.name(),leave,()->stopSync("Обновление остановлено. Проверенные чеки сохранены."),this::showDashboard);}
+    @Override public void onBackPressed(){navigate(true);}
+    @Override protected void onDestroy(){
+        if(journal!=null && journal.running())journal.interrupt("Обновление прервано. Проверенные чеки сохранены.");
+        handler.removeCallbacks(ticker);if(web!=null)web.destroy();super.onDestroy();
     }
 
-    @Override protected void onDestroy() {
-        handler.removeCallbacks(ticker);
-        if (web != null) web.destroy();
-        super.onDestroy();
-    }
     @Override protected void onResume() {
         super.onResume();
-        if (!showingBrowser && !java.time.LocalDate.now().equals(dashboardDate)) renderDashboard();
+        if (dashboardBody != null && !showingBrowser && !java.time.LocalDate.now().equals(dashboardDate)) renderDashboard();
     }
 }

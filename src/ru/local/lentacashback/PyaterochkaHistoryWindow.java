@@ -11,7 +11,7 @@ final class PyaterochkaHistoryWindow {
 
     PyaterochkaHistoryWindow(LocalDate today) {
         end = today;
-        start = today.minusDays(99);
+        start = AnalysisWindow.start(today);
         monthCount = (int) ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(end)) + 1;
     }
 

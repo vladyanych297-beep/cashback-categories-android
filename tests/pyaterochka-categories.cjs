@@ -7,15 +7,15 @@ const labels = ['Мюсли 30%', 'Almette - натуральный творож
 let clicks = 0;
 const buttons = labels.map(innerText => ({innerText}));
 buttons.unshift({innerText: 'Октябрь 3', className:'', click() { clicks++; this.className='text-black'; }});
+buttons.unshift({innerText:'Сентябрь\n3',className:'cursor-pointer text-black'});
 const context = {window: {}, document: {body: {innerText: 'Выберите 3'}, querySelectorAll: () => buttons}};
-assert.equal(JSON.parse(vm.runInNewContext(code, context)).ready, false);
 const result = JSON.parse(vm.runInNewContext(code, context));
-assert.equal(clicks, 1);
+assert.equal(clicks, 0);
 assert.equal(result.limit, 3);
 assert.equal(result.items.length, 4);
 assert.equal(result.items[1].name, 'Almette - натуральный творожный сыр');
 assert.equal(result.items[1].rate, 20);
-assert.equal(result.month, 'Категории Пятёрочки — Октябрь');
+assert.equal(result.month, 'Категории Пятёрочки — Сентябрь');
 assert.equal(result.readOnly, false);
 const blockedContext = {window:{__esiNextMonth:true}, document:{body:{innerText:'Возвращайтесь позже. Выбрать категории можно будет с 28 числа'},
     querySelectorAll:()=>[{innerText:'Сентябрь',className:'text-black'}, ...labels.map(innerText=>({innerText}))]}};

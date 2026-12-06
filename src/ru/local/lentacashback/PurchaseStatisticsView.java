@@ -20,6 +20,35 @@ import java.util.Locale;
 final class PurchaseStatisticsView {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy");
 
+    static void addEntry(Activity activity, LinearLayout parent, String store, JSONArray receipts,
+                         JSONArray categories, SharedPreferences prefs, LocalDate start, LocalDate end,
+                         LocalDate siteStart, String siteNotice) {
+        AppUi.button(activity, parent, "Ваши покупки за период", () -> {
+            android.app.Dialog screen = new android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
+            android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+            scroll.setBackgroundColor(Color.rgb(246, 248, 252));
+            LinearLayout body = new LinearLayout(activity);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 28));
+            scroll.addView(body, new android.widget.FrameLayout.LayoutParams(AppUi.contentWidth(activity), -2,
+                    android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL));
+            screen.setContentView(scroll);
+            AppUi.button(activity, body, "Назад", screen::dismiss);
+            text(activity, body, store + " · Ваши покупки за период", 23, true);
+            if (!siteNotice.isEmpty()) text(activity, body, siteNotice, 14, false);
+            LocalDate earliest = siteStart != null && siteStart.isAfter(start) ? siteStart : start;
+            if (earliest.isAfter(end)) text(activity, body, "В пределах 90 дней сайт не предоставляет историю покупок.", 15, false);
+            else append(activity, body, receipts, categories, prefs, earliest, end);
+            screen.show();
+            screen.getWindow().setLayout(-1, -1);
+        });
+    }
+
+    static LocalDate siteStart(SharedPreferences prefs) {
+        try { return LocalDate.parse(prefs.getString("history_site_start", "")); }
+        catch (java.time.format.DateTimeParseException ignored) { return null; }
+    }
+
     static void append(Activity activity, LinearLayout parent, JSONArray receipts, JSONArray categories,
                        SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd) {
         LinearLayout panel = new LinearLayout(activity);
@@ -35,19 +64,21 @@ final class PurchaseStatisticsView {
         try {
             savedStart = LocalDate.parse(prefs.getString("purchase_report_start", defaultStart.toString()));
             savedEnd = LocalDate.parse(prefs.getString("purchase_report_end", defaultEnd.toString()));
+            if (savedStart.isBefore(defaultStart)) savedStart = defaultStart;
+            if (savedEnd.isAfter(defaultEnd)) savedEnd = defaultEnd;
             if (savedEnd.isAfter(LocalDate.now())) savedEnd = LocalDate.now();
             if (savedStart.isAfter(savedEnd)) { savedStart = defaultStart; savedEnd = defaultEnd; }
         } catch (Exception invalidPeriod) { savedStart = defaultStart; savedEnd = defaultEnd; }
         final LocalDate start = savedStart, end = savedEnd;
-        text(activity, panel, "Покупки по категориям кешбэка", 21, true);
+        text(activity, panel, "Покупки по категориям кэшбэка", 21, true);
         text(activity, panel, "Период отчёта: " + DATE.format(start) + " — " + DATE.format(end), 15, true);
         LinearLayout dates = new LinearLayout(activity);
         panel.addView(dates);
-        button(activity, dates, "С " + DATE.format(start), () -> pickDate(activity, start, null, end, chosen -> {
+        button(activity, dates, "С " + DATE.format(start), () -> pickDate(activity, start, defaultStart, end, chosen -> {
             prefs.edit().putString("purchase_report_start", chosen.toString()).putString("purchase_report_end", end.toString()).apply();
             render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
         }), true);
-        button(activity, dates, "По " + DATE.format(end), () -> pickDate(activity, end, start, LocalDate.now(), chosen -> {
+        button(activity, dates, "По " + DATE.format(end), () -> pickDate(activity, end, start, defaultEnd, chosen -> {
             prefs.edit().putString("purchase_report_start", start.toString()).putString("purchase_report_end", chosen.toString()).apply();
             render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
         }), true);
@@ -71,29 +102,35 @@ final class PurchaseStatisticsView {
                 String popupId = android.net.Uri.parse(id).getQueryParameter("popup_id");
                 if (popupId != null && !popupId.isEmpty()) id = "pyaterochka:" + popupId;
             } catch (Exception ignored) {}
-            parsed.add(new PurchaseTotals.Receipt(id, receipt.optString("date"), items));
+            parsed.add(new PurchaseTotals.Receipt(id, receipt.optString("date"), items, receipt.has("paid") ? receipt.optDouble("paid") : null, receipt.optInt("roundingCents")));
         }
         List<String> names = new ArrayList<>();
         for (int i = 0; i < categories.length(); i++) {
             JSONObject category = categories.optJSONObject(i);
-            if (category != null) names.add(category.optString("name"));
+            if (category != null && !CashbackRules.isBase(category.optString("name"))) names.add(category.optString("name"));
         }
         PurchaseTotals.Report report = PurchaseTotals.calculate(parsed, names, start, end);
-        text(activity, panel, "Сумма товаров: " + money(report.totalCents), 20, true);
-        text(activity, panel, "Чеков за период: " + report.receiptCount + " · позиций: " + report.itemCount, 14, false);
+        if (report.unitemizedReceipts > 0) {
+            text(activity, panel, "Сумма операций: " + money(report.paymentCents), 20, true);
+            text(activity, panel, "Товары с детализацией: " + money(report.totalCents), 18, true);
+            text(activity, panel, "Без товарной детализации: " + report.unitemizedReceipts + " операций на " + money(report.unitemizedCents) + ". Эти суммы учтены в итоге операций, но не распределены по категориям.", 14, false);
+        } else text(activity, panel, "Сумма товаров: " + money(report.totalCents), 20, true);
+        if (report.roundingReceipts > 0) text(activity, panel, "Разница между суммами строк и итогами сайта: " + money(report.roundingCents) + " в " + report.roundingReceipts + " чеках. Цены товаров сохранены как на сайте; сумма операций берётся из поля «Итого».", 14, false);
+        text(activity, panel, (report.unitemizedReceipts > 0 ? "Операций за период: " : "Чеков за период: ") + report.receiptCount + " · позиций: " + report.itemCount, 14, false);
         if (report.earliest != null) text(activity, panel, "Сохранённые чеки: " + DATE.format(report.earliest) + " — " + DATE.format(report.latest), 13, false);
-        text(activity, panel, "Расчёт по сохранённым чекам и категориям кешбэка этого магазина. Для актуальных данных нажмите «Обновить».", 13, false);
+        text(activity, panel, "Расчёт по сохранённым чекам и категориям кэшбэка этого магазина. Для актуальных данных нажмите «Обновить».", 13, false);
         if (report.undatedReceipts > 0) text(activity, panel, "Чеки без корректной даты исключены: " + report.undatedReceipts + ".", 13, false);
         if (report.receiptCount == 0) text(activity, panel, "В выбранном периоде нет сохранённых чеков.", 15, false);
-        if (report.categories.isEmpty()) text(activity, panel, "Категории кешбэка пока не загружены. Обновите данные магазина.", 15, false);
+        if (report.categories.isEmpty()) text(activity, panel, "Категории кэшбэка пока не загружены. Обновите данные магазина.", 15, false);
+        appendReceipts(activity, panel, parsed, start, end);
         List<PurchaseTotals.CategoryTotal> empty = new ArrayList<>();
         for (PurchaseTotals.CategoryTotal category : report.categories) {
             if (category.items == 0) empty.add(category);
             else categoryRow(activity, panel, category);
         }
         if (report.unmatchedItems > 0) {
-            text(activity, panel, "Без подходящей категории кешбэка — " + money(report.unmatchedCents), 16, true);
-            text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кешбэка по правилам приложения.", 13, false);
+            text(activity, panel, "Без подходящей категории кэшбэка — " + money(report.unmatchedCents), 16, true);
+            text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кэшбэка по правилам приложения.", 13, false);
             products(activity, panel, report.unmatchedProducts);
         }
         if (report.overlappingItems > 0) text(activity, panel, "Есть товары, подходящие к нескольким категориям. Суммы строк не складываются; общий итог учитывает каждый товар один раз.", 13, false);
@@ -106,6 +143,46 @@ final class PurchaseStatisticsView {
             panel.addView(zeroRows);
             for (PurchaseTotals.CategoryTotal category : empty) categoryRow(activity, zeroRows, category);
         }
+    }
+
+    private static void appendReceipts(Activity activity, LinearLayout panel,
+                                       List<PurchaseTotals.Receipt> receipts, LocalDate start, LocalDate end) {
+        List<PurchaseTotals.Receipt> visible = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (PurchaseTotals.Receipt receipt : receipts) {
+            try {
+                LocalDate date = LocalDate.parse(receipt.date);
+                if (!date.isBefore(start) && !date.isAfter(end) && (receipt.id.isEmpty() || seen.add(receipt.id))) visible.add(receipt);
+            } catch (java.time.format.DateTimeParseException ignored) {}
+        }
+        if (visible.isEmpty()) return;
+        visible.sort((left, right) -> right.date.compareTo(left.date));
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setVisibility(View.GONE);
+        button(activity, panel, "Чеки и состав покупок (" + visible.size() + ")", () -> {
+            if (list.getVisibility() == View.VISIBLE) { list.setVisibility(View.GONE); return; }
+            if (list.getChildCount() == 0) for (PurchaseTotals.Receipt receipt : visible) {
+                LinearLayout detail = new LinearLayout(activity);
+                detail.setOrientation(LinearLayout.VERTICAL);
+                detail.setVisibility(View.GONE);
+                String label = DATE.format(LocalDate.parse(receipt.date));
+                if (receipt.paidCents != null) label += " · " + money(receipt.paidCents);
+                button(activity, list, label, () -> {
+                    if (detail.getVisibility() == View.VISIBLE) { detail.setVisibility(View.GONE); return; }
+                    if (detail.getChildCount() == 0) {
+                        if (receipt.items.isEmpty()) text(activity, detail, "Товарная детализация недоступна.", 14, false);
+                        for (PurchaseTotals.Item item : receipt.items) {
+                            text(activity, detail, item.name + " — " + money(item.cents), 14, false);
+                        }
+                    }
+                    detail.setVisibility(View.VISIBLE);
+                }, false);
+                list.addView(detail);
+            }
+            list.setVisibility(View.VISIBLE);
+        }, false);
+        panel.addView(list);
     }
 
     private interface ChosenDate { void accept(LocalDate date); }

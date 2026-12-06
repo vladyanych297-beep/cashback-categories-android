@@ -28,11 +28,23 @@ final class PurchaseTotals {
         final String id;
         final String date;
         final List<Item> items;
+        final Long paidCents;
+        final int roundingCents;
 
         Receipt(String id, String date, List<Item> items) {
+            this(id, date, items, null);
+        }
+
+        Receipt(String id, String date, List<Item> items, Double paid) {
+            this(id, date, items, paid, 0);
+        }
+
+        Receipt(String id, String date, List<Item> items, Double paid, int roundingCents) {
             this.id = id == null ? "" : id;
             this.date = date;
             this.items = items;
+            paidCents = paid == null || Double.isNaN(paid) || Double.isInfinite(paid) ? null : new Item("", paid).cents;
+            this.roundingCents = roundingCents;
         }
     }
 
@@ -56,6 +68,11 @@ final class PurchaseTotals {
     static final class Report {
         final List<CategoryTotal> categories = new ArrayList<>();
         long totalCents;
+        long paymentCents;
+        long unitemizedCents;
+        int unitemizedReceipts;
+        long roundingCents;
+        int roundingReceipts;
         long unmatchedCents;
         int receiptCount;
         int itemCount;
@@ -87,7 +104,11 @@ final class PurchaseTotals {
             if (report.latest == null || date.isAfter(report.latest)) report.latest = date;
             if (date.isBefore(start) || date.isAfter(end)) continue;
             report.receiptCount++;
+            report.roundingCents += receipt.roundingCents;
+            if (receipt.roundingCents != 0) report.roundingReceipts++;
+            long receiptItems = 0;
             for (Item item : receipt.items) {
+                receiptItems += item.cents;
                 report.totalCents += item.cents;
                 report.itemCount++;
                 int matches = 0;
@@ -104,6 +125,10 @@ final class PurchaseTotals {
                     report.unmatchedItems++;
                     addProduct(report.unmatchedProducts, item);
                 } else if (matches > 1) report.overlappingItems++;
+            }
+            report.paymentCents += receipt.paidCents == null ? receiptItems : receipt.paidCents;
+            if (receipt.items.isEmpty() && receipt.paidCents != null) {
+                report.unitemizedReceipts++; report.unitemizedCents += receipt.paidCents;
             }
         }
         report.categories.addAll(categories.values());

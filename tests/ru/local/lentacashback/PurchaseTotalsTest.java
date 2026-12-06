@@ -45,6 +45,13 @@ public final class PurchaseTotalsTest {
         check(category(rounding, "Молоко").products.get("молоко").cents == 906, "Aggregated product amount failed");
         PurchaseTotals.Report empty = PurchaseTotals.calculate(Collections.emptyList(), Arrays.asList("Молоко"), start, end);
         check(empty.totalCents == 0 && empty.receiptCount == 0, "Empty history failed");
+        PurchaseTotals.Receipt unitemized = new PurchaseTotals.Receipt("summary", "2026-01-02", Collections.emptyList(), 25.50);
+        PurchaseTotals.Report mixed = PurchaseTotals.calculate(Arrays.asList(first, unitemized, unitemized), Arrays.asList("Сыры"), start, end);
+        check(mixed.receiptCount == 2 && mixed.totalCents == 35060 && mixed.paymentCents == 37610, "Summary mixed into product totals or lost from payments");
+        check(mixed.unitemizedReceipts == 1 && mixed.unitemizedCents == 2550 && mixed.itemCount == 3, "Summary invented products or duplicated a transaction");
+        check(category(mixed,"Сыры").cents == 20020, "Unitemized spending assigned to a category");
+        PurchaseTotals.Report websiteRounding = PurchaseTotals.calculate(Arrays.asList(new PurchaseTotals.Receipt("rounded", "2026-01-02", Arrays.asList(item("Молоко",10.01)),10.0,-1)),Collections.emptyList(),start,end);
+        check(websiteRounding.totalCents==1001 && websiteRounding.paymentCents==1000 && websiteRounding.roundingCents==-1 && websiteRounding.roundingReceipts==1,"Website lines or payment silently changed");
         System.out.println("PASS: category amounts, date boundaries, custom periods, duplicates, overlaps, unknown goods, and kopeck precision.");
     }
 

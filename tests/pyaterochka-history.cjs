@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const raw=fs.readFileSync('res/raw/pyaterochka_history.js','utf8');
+let clicks=0;
+const months=['август 2026','сентябрь 2026'].map(innerText=>({innerText,closest:()=>({click(){clicks++}})}));
+const scroll={clientHeight:300,scrollHeight:900,scrollTop:0};
+const dialog={querySelectorAll:s=>s==='span'?months:s==='*'?[scroll]:[{innerText:'Выбрать',click(){clicks++}}]};
+const document={body:{innerText:'История'},querySelector:s=>s==='dialog[open]'?dialog:null};
+const run=month=>JSON.parse(vm.runInNewContext(raw.replaceAll('__TARGET_FULL__',month).replaceAll('__TARGET_SHORT__','Июл'),{window:{},document,getComputedStyle:()=>({overflowY:'auto'})}));
+const r=run('июль 2026');assert.equal(r.unavailablePeriod,'июль 2026');assert.equal(r.availableFromDate,'2026-08-01');assert.equal(r.availableFrom,'август 2026');assert.equal(clicks,0);
+assert.equal(run('август 2026').preparing,true);assert.equal(clicks,1);
+scroll.scrollTop=800;
+months.splice(0,months.length,...['сентябрь 2026','октябрь 2026','ноябрь 2026'].map(innerText=>({innerText,closest:()=>({click(){clicks++}})})));
+assert.equal(run('август 2026').preparing,true);assert.equal(scroll.scrollTop,500);assert.equal(clicks,1,'Never applies another month while scrolling');
+months.unshift({innerText:'август 2026',closest:()=>({click(){clicks++}})});
+assert.equal(run('август 2026').preparing,true);assert.equal(clicks,2,'Selects target after virtual calendar renders it');
+console.log('PASS: virtual calendar scrolls to older months; only an actual range boundary is unavailable, no other month is applied.');

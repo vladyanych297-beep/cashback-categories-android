@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync('src/ru/local/lentacashback/LentaActivity.java', 'utf8');
+const source = fs.readFileSync('src/ru/local/lentacashback/LentaActivity.java', 'utf8').replace(/\r\n/g, '\n');
 function script(name) {
   const start = source.indexOf('private static final String ' + name + ' =');
   const end = source.indexOf(';\n', start);
@@ -31,6 +31,13 @@ const detail = JSON.parse(vm.runInNewContext(script('DETAIL_JS'), {
   document: {body: {innerText:'Экономия с Лентой\n20,00 ₽'},
     querySelectorAll: () => [{innerText:'Сметана\n50,00 ₽/шт\n100,00 ₽ · 2 шт'}]}
 }));
+const hidden={textContent:'Показать ещё',getBoundingClientRect:()=>({width:0,height:0})};
+const shown={getBoundingClientRect:()=>({width:120,height:50})};
+let visibility=JSON.parse(vm.runInNewContext(script('HISTORY_JS'),{
+ window:{},document:{body:{innerText:'История покупок'},querySelectorAll:s=>s==='.purchases-item'?[{...hidden},{...shown}]:s==='button'?[hidden]:[]}
+}));
+assert.equal(visibility.count,1,'hidden alternate layout cards excluded');
+assert.equal(visibility.more,false,'hidden alternate load-more button excluded');
 assert.equal(detail.ready, true);
 assert.equal(detail.date, '2026-10-20');
 assert.equal(detail.url, 'https://lenta.com/my-account/order/shop/45%2F2026-10-20/');
