@@ -1,8 +1,10 @@
 package ru.local.lentacashback;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -13,6 +15,7 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private static final int REMINDER_PERMISSION = 510;
+    private static final Uri PROJECT_COMMUNITY = Uri.parse("https://vk.ru/club244043208");
     private android.widget.Switch reminderSwitch;
 
     @Override public void onCreate(Bundle state) {
@@ -33,6 +36,10 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
         addText(root, BuildEdition.TITLE, 27, Color.rgb(15, 44, 88));
         addText(root, "Выбирайте выгодные категории в магазинах по истории покупок.", 15, Color.rgb(70, 78, 91));
+        Button support = AppUi.button(this, root, "Поддержать проект", this::showProjectSupport);
+        support.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(15, 68, 135)));
+        support.setTextColor(Color.WHITE);
+        support.setMinHeight(dp(48));
         addText(root, BuildEdition.EDITION, 13, BuildEdition.TEST ? Color.rgb(163, 61, 10) : Color.rgb(15, 68, 135));
         if (BuildEdition.TEST) addText(root, "Магазины работают с реальными аккаунтами. Категории сохраняются только после вашего подтверждения.", 13, Color.rgb(163, 61, 10));
         String browserWarning = WebViewSupport.warning();
@@ -49,6 +56,15 @@ public final class MainActivity extends Activity {
         addText(root, BuildEdition.VERSION + (BuildEdition.TEST ? " · тест · " + BuildEdition.BUILD_ID : "") + " · Поддержка: " + AppUi.SUPPORT, 12, Color.rgb(100, 105, 115));
         addText(root, "Неофициальное приложение. Не связано с торговыми сетями.", 12, Color.rgb(100, 105, 115));
         addText(root, "© 2026 ESI.Company", 12, Color.rgb(100, 105, 115));
+    }
+
+    private void showProjectSupport() {
+        new AlertDialog.Builder(this)
+                .setTitle("Поддержать проект")
+                .setMessage("В сообществе проекта ВКонтакте есть закреплённый пост для разовой поддержки. Все функции приложения доступны бесплатно.")
+                .setPositiveButton("Открыть сообщество ВКонтакте", (dialog, which) -> AppUi.openExternal(this, PROJECT_COMMUNITY))
+                .setNegativeButton("Закрыть", null)
+                .show();
     }
 
     private void addReminderSetting(LinearLayout root) {
