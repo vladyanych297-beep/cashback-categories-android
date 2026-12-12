@@ -265,15 +265,17 @@ abstract class StoreActivity extends Activity {
 
     private void openLoginPage(boolean formAlreadyVisible) {
         boolean checkingSaved = phase == Phase.CHECK_SAVED;
+        boolean loginRequired = phase != Phase.IDLE;
         unauthorizedPolls=0;
-        journal.interrupt("Для продолжения требуется вход в личный кабинет.");
+        if (loginRequired) journal.interrupt("Для продолжения требуется вход в личный кабинет.");
         phase = Phase.IDLE;
         evaluating = false;
         reviewRequested = false;
         confirmedNames = null;
         handler.removeCallbacks(ticker);
         showBrowser();
-        say((checkingSaved ? "Сохранение не подтверждено. " : "") + "Войдите в личный кабинет " + storeName() + ", затем нажмите «Обновить».");
+        say(loginRequired ? (checkingSaved ? "Сохранение не подтверждено. " : "") + "Войдите в личный кабинет " + storeName() + ", затем нажмите «Обновить»."
+                : "Открываю сайт "+storeName()+". Для загрузки покупок нажмите «Обновить».");
         if (!formAlreadyVisible) AppUi.openLogin(this, web, handler, loginUrl(), () -> phase == Phase.IDLE);
     }
 
@@ -282,7 +284,6 @@ abstract class StoreActivity extends Activity {
         evaluating = true;
         if (phase == Phase.AUTH) evalJson("window.__esiInspectOnly=true;" + categoriesScript(), data -> {
             if (data.optBoolean("ready")){unauthorizedPolls=0;beginSync();}
-            else if (attempts >= 8) openLoginPage(false);
             else scheduleTick(900);
         });
         else if (phase == Phase.HISTORY) evalJson(historyScript(), this::processHistory);

@@ -293,15 +293,17 @@ public final class LentaActivity extends Activity {
 
     private void openLoginPage(boolean formAlreadyVisible) {
         boolean checkingSaved = phase == Phase.CHECK_SAVED;
+        boolean loginRequired = phase != Phase.IDLE;
         unauthorizedPolls=0;
-        journal.interrupt("Для продолжения требуется вход в личный кабинет.");
+        if (loginRequired) journal.interrupt("Для продолжения требуется вход в личный кабинет.");
         phase = Phase.IDLE;
         evaluating = false;
         reviewRequested = false;
         confirmedNames = null;
         handler.removeCallbacks(ticker);
         showBrowser();
-        say((checkingSaved ? "Сохранение не подтверждено. " : "") + "Войдите в личный кабинет Ленты, затем нажмите «Обновить».");
+        say(loginRequired ? (checkingSaved ? "Сохранение не подтверждено. " : "") + "Войдите в личный кабинет Ленты, затем нажмите «Обновить»."
+                : "Открываю сайт Ленты. Для загрузки покупок нажмите «Обновить».");
         if (!formAlreadyVisible) AppUi.openLogin(this, web, handler, "https://lenta.com/", () -> phase == Phase.IDLE);
     }
 

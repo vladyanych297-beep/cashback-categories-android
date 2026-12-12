@@ -69,7 +69,7 @@ public final class DemoActivity extends Activity {
         AppUi.button(this, root, monthOffset == 0 ? "Показать смену месяца" : "Вернуться к текущему месяцу", () -> {
             monthOffset = monthOffset == 0 ? 1 : 0; approved = "Месяц и ставки изменились. Требуется новое подтверждение выбора."; render();
         });
-        PurchaseStatisticsView.append(this, root, receipts, categories, SecurePreferences.open(this, "demo_report"), AnalysisWindow.start(LocalDate.now()), LocalDate.now());
+        PurchaseStatisticsView.append(this, root, receipts, categories, SecurePreferences.open(this, "demo_report"), AnalysisWindow.start(LocalDate.now()), LocalDate.now(), false);
         AppUi.text(this, root, "© 2026 ESI.Company · демонстрационные данные", 12);
     }
 }

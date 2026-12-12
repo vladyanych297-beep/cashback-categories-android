@@ -91,11 +91,12 @@ final class ProductMatcher {
         if (c.contains("сгущенное молоко")) return starts(p, "сгущенн|сгущенк");
         if (c.equals("ряженка")) return starts(p, "ряженк");
         if (c.equals("йогурты")) return starts(p, "йогурт");
-        if (c.equals("йогурты и десерты")) return starts(p, "йогурт|десерт.*молоч|пудинг.*молоч|epica.*йогурт");
-        if (c.equals("кисломолочка")) return starts(p, "кефир|ряженк|айран|простокваш|снежок|^тан ");
-        if (c.equals("свежая выпечка")) return starts(p, "^булоч|^булка|^круассан|^слойка|^пирожок|^пирожки|^ватрушка|^лепешка|^гата ");
+        if (c.equals("йогурты и десерты")) return starts(p, "йогурт") || (starts(p, "десерт") && starts(p, "кисломолоч|фрукт"));
+        if (c.equals("кисломолочка")) return starts(p, "^(кефир|творог|сметан|ряженк|айран|тан\\b)");
+        if (c.equals("свежая выпечка")) return starts(p, "^(пирожок|пирожки|пончик|слойка|булк|булоч|пирог|кулич|пицц)|^хлеб.*(ржано.пшенич|пшенич|диетич)");
         if (c.contains("молочные коктейли") || c.contains("молочные десерты")) return starts(p, "(коктейль|десерт|пудинг).*молоч|молоч.*(коктейль|десерт)");
         if (c.contains("сезонные ягоды") || c.contains("экзотические фрукты")) return starts(p, "^(клубник|малин|черник|голубик|ежевик|смородин|крыжовник|банан|ананас|манго|киви|папайя|питахайя|маракуйя)");
+        if (c.equals("картофельные чипсы")) return starts(p, "^чипсы") && starts(p, "картоф");
         if (c.contains("чипсы") || c.contains("снеки")) return starts(p, "^(чипсы|сухарики|снеки|снэки|попкорн|начос)");
         if (c.contains("сладкая газированная вода")) return starts(p, "лимонад|напиток.*газирован|^coca.cola|^pepsi|^fanta|^sprite|^добрый.*кола") && !starts(p, "минеральн");
         if (c.contains("твердое мыло")) return starts(p, "^мыло") && !starts(p, "жидк");
@@ -150,7 +151,7 @@ final class ProductMatcher {
         return false;
     }
 
-    private static String normalize(String value) {
+    static String normalize(String value) {
         if (value == null) return "";
         String cached = NORMALIZED.get(value);
         if (cached != null) return cached;

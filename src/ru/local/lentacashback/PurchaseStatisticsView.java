@@ -38,7 +38,7 @@ final class PurchaseStatisticsView {
             if (!siteNotice.isEmpty()) text(activity, body, siteNotice, 14, false);
             LocalDate earliest = siteStart != null && siteStart.isAfter(start) ? siteStart : start;
             if (earliest.isAfter(end)) text(activity, body, "В пределах 90 дней сайт не предоставляет историю покупок.", 15, false);
-            else append(activity, body, receipts, categories, prefs, earliest, end);
+            else append(activity, body, receipts, categories, prefs, earliest, end, store.equals("Магнит"));
             screen.show();
             screen.getWindow().setLayout(-1, -1);
         });
@@ -50,15 +50,15 @@ final class PurchaseStatisticsView {
     }
 
     static void append(Activity activity, LinearLayout parent, JSONArray receipts, JSONArray categories,
-                       SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd) {
+                       SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, boolean magnit) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         parent.addView(panel);
-        render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
+        render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
     }
 
     private static void render(Activity activity, LinearLayout panel, JSONArray receipts, JSONArray categories,
-                               SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd) {
+                               SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, boolean magnit) {
         panel.removeAllViews();
         LocalDate savedStart = defaultStart, savedEnd = defaultEnd;
         try {
@@ -70,21 +70,21 @@ final class PurchaseStatisticsView {
             if (savedStart.isAfter(savedEnd)) { savedStart = defaultStart; savedEnd = defaultEnd; }
         } catch (Exception invalidPeriod) { savedStart = defaultStart; savedEnd = defaultEnd; }
         final LocalDate start = savedStart, end = savedEnd;
-        text(activity, panel, "Покупки по категориям кэшбэка", 21, true);
+        text(activity, panel, magnit ? "Покупки по категориям" : "Покупки по категориям кэшбэка", 21, true);
         text(activity, panel, "Период отчёта: " + DATE.format(start) + " — " + DATE.format(end), 15, true);
         LinearLayout dates = new LinearLayout(activity);
         panel.addView(dates);
         button(activity, dates, "С " + DATE.format(start), () -> pickDate(activity, start, defaultStart, end, chosen -> {
             prefs.edit().putString("purchase_report_start", chosen.toString()).putString("purchase_report_end", end.toString()).apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
         }), true);
         button(activity, dates, "По " + DATE.format(end), () -> pickDate(activity, end, start, defaultEnd, chosen -> {
             prefs.edit().putString("purchase_report_start", start.toString()).putString("purchase_report_end", chosen.toString()).apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
         }), true);
         button(activity, panel, "Сбросить период", () -> {
             prefs.edit().remove("purchase_report_start").remove("purchase_report_end").apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
         }, false);
 
         List<PurchaseTotals.Receipt> parsed = new ArrayList<>();
@@ -130,8 +130,15 @@ final class PurchaseStatisticsView {
         }
         if (report.unmatchedItems > 0) {
             text(activity, panel, "Без подходящей категории кэшбэка — " + money(report.unmatchedCents), 16, true);
-            text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кэшбэка по правилам приложения.", 13, false);
-            products(activity, panel, report.unmatchedProducts);
+            if (magnit) {
+                text(activity, panel, "Категории товаров Магнита · по названиям в чеках", 15, true);
+                for (PurchaseTotals.CategoryTotal category : MagnitProductCategories.group(report.unmatchedProducts)) {
+                    categoryRow(activity, panel, category);
+                }
+            } else {
+                text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кэшбэка по правилам приложения.", 13, false);
+                products(activity, panel, report.unmatchedProducts);
+            }
         }
         if (report.overlappingItems > 0) text(activity, panel, "Есть товары, подходящие к нескольким категориям. Суммы строк не складываются; общий итог учитывает каждый товар один раз.", 13, false);
         if (!empty.isEmpty()) {
