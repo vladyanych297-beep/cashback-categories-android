@@ -10,6 +10,13 @@ import android.webkit.WebView;
 import android.widget.LinearLayout;
 
 public final class DataSettingsActivity extends Activity {
+    private android.widget.Switch catalogSwitch;
+    private android.widget.TextView catalogStatus;
+    private final android.os.Handler catalogHandler = new android.os.Handler();
+    private final Runnable refreshCatalog = new Runnable() {
+        @Override public void run() { updateCatalogSetting(); catalogHandler.postDelayed(this, 3000); }
+    };
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = AppUi.page(this);
@@ -19,6 +26,7 @@ public final class DataSettingsActivity extends Activity {
         AppUi.button(this, root, "Политика на сайте", () -> AppUi.openExternal(this, android.net.Uri.parse("https://vladyanych297-beep.github.io/cashback-categories-android/privacy.html")));
         AppUi.button(this, root, "Написать в поддержку", () -> AppUi.openExternal(this,
                 android.net.Uri.parse("mailto:" + AppUi.SUPPORT + "?subject=" + android.net.Uri.encode("Кэшбэк - умный выбор — поддержка"))));
+        addCatalogSetting(root);
         AppUi.text(this, root, "Удаление очищает историю всех магазинов, категории, настройки отчётов, cookies и входы на сайты внутри приложения. Карты лояльности и аккаунты магазинов сохранятся.", 15);
         AppUi.button(this, root, "Удалить все локальные данные и выйти", () -> new AlertDialog.Builder(this)
                 .setTitle("Удалить данные с этого устройства?")
@@ -26,7 +34,32 @@ public final class DataSettingsActivity extends Activity {
                 .setNegativeButton("Отмена", null).setPositiveButton("Удалить данные", (dialog, which) -> clearData()).show());
         AppUi.text(this, root, AppUi.raw(this, "privacy_policy"), 15);
     }
+    private void addCatalogSetting(LinearLayout root) {
+        AppUi.text(this, root, "Общий справочник товаров", 20);
+        AppUi.text(this, root, CatalogReports.EXPLANATION, 15);
+        catalogSwitch = new android.widget.Switch(this);
+        catalogSwitch.setText("Отправлять неизвестные товары");
+        catalogSwitch.setMinHeight((int) (48 * getResources().getDisplayMetrics().density));
+        root.addView(catalogSwitch);
+        catalogStatus = AppUi.text(this, root, "", 14);
+        updateCatalogSetting();
+        catalogSwitch.setOnClickListener(v -> {
+            if (catalogSwitch.isChecked()) { catalogSwitch.setChecked(false); CatalogReports.ask(this, this::updateCatalogSetting); }
+            else CatalogReports.choose(this, false, this::updateCatalogSetting);
+        });
+    }
+    private void updateCatalogSetting() {
+        if (catalogSwitch == null) return;
+        try (CatalogReports reports = new CatalogReports(this)) {
+            catalogSwitch.setChecked(reports.enabled()); catalogStatus.setText(reports.status());
+        } catch (RuntimeException error) { catalogSwitch.setChecked(false); catalogStatus.setText("Настройка отправки недоступна. Закройте и откройте этот раздел."); }
+    }
+    @Override protected void onResume() { super.onResume(); catalogHandler.post(refreshCatalog); }
+    @Override protected void onPause() { catalogHandler.removeCallbacks(refreshCatalog); super.onPause(); }
+
     private void clearData() {
+        try (CatalogReports reports = new CatalogReports(this)) { reports.consent(false); }
+        catch (RuntimeException error) { showDeletionError(); return; }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             sendOrderedBroadcast(new Intent(this, PerekrestokDataReset.class), null,
                     new android.content.BroadcastReceiver() {

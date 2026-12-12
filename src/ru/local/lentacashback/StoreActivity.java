@@ -122,6 +122,7 @@ abstract class StoreActivity extends Activity {
         if(!"never".equals(journal.state()) && !journal.complete())historyComplete=false;
         makeUi();
         renderDashboard();
+        CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
     }
 
     private void makeUi() {
@@ -435,6 +436,7 @@ abstract class StoreActivity extends Activity {
         journal.categoriesChecked();
         prefs().edit().putBoolean("categories_read_only", categoriesReadOnly).putInt("categories_schema", categorySchemaVersion())
                 .putString("categories", categories.toString()).putString("month", categoryMonth).putInt("category_limit", categoryLimit).putString("categories_checked", categoriesChecked).apply();
+        CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
         phase = Phase.IDLE;
         say("Готово: " + receipts.length() + " чеков, " + categories.length() + " категорий. "
                 + (!historyComplete && requireCompleteHistoryForRecommendations() ? "История неполна: недоступных чеков — " + failedReceipts + "." : categoriesReadOnly ? "Действующие категории обновлены. Новый выбор пока недоступен." : "Выбор требует вашего подтверждения."));
@@ -533,7 +535,7 @@ abstract class StoreActivity extends Activity {
         if (dashboardBody == null) return;
         dashboardBody.removeAllViews();
         addText((categoriesReadOnly ? "Действующие категории — " : "Рекомендованные категории — ") + storeName(), 23, true);
-        addText("Данные этого магазина хранятся отдельно и только на телефоне.", 14, false);
+        addText("История этого магазина хранится на телефоне отдельно от других сетей. Отправка названий для справочника управляется в разделе «Данные и конфиденциальность».", 14, false);
         int withoutDetails = 0;
         for (int i=0;i<receipts.length();i++) if (receipts.optJSONObject(i) != null && receipts.optJSONObject(i).optBoolean("detailUnavailable")) withoutDetails++;
         addText((withoutDetails > 0 ? "Сохранено операций: " : "Сохранено чеков: ") + receipts.length() + ". Категорий: " + categories.length() + ".", 15, false);

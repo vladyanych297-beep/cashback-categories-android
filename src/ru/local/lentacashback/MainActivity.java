@@ -56,6 +56,7 @@ public final class MainActivity extends Activity {
         addText(root, BuildEdition.VERSION + (BuildEdition.TEST ? " · тест · " + BuildEdition.BUILD_ID : "") + " · Поддержка: " + AppUi.SUPPORT, 12, Color.rgb(100, 105, 115));
         addText(root, "Неофициальное приложение. Не связано с торговыми сетями.", 12, Color.rgb(100, 105, 115));
         addText(root, "© 2026 ESI.Company", 12, Color.rgb(100, 105, 115));
+        CatalogReports.promptOnce(this);
     }
 
     private void showProjectSupport() {

@@ -118,6 +118,7 @@ public final class LentaActivity extends Activity {
         journal.recover();historyComplete=journal.complete();
         makeUi();
         renderDashboard();
+        CatalogReports.offer(this, "lenta", receipts);
     }
 
     private void makeUi() {
@@ -472,6 +473,7 @@ public final class LentaActivity extends Activity {
                 .putString(PREFS + "_categories", categories.toString())
                 .putString(PREFS + "_month", categoryMonth).putString(PREFS + "_checked", categoriesChecked)
                 .putBoolean(PREFS + "_read_only", categoriesReadOnly).apply();
+        CatalogReports.offer(this, "lenta", receipts);
         phase = Phase.IDLE;
         say(categoriesReadOnly ? "Действующие категории обновлены. Новый выбор пока недоступен." : "Готово: рекомендации рассчитаны. Выбор требует вашего подтверждения.");
         showDashboard();
@@ -546,7 +548,7 @@ public final class LentaActivity extends Activity {
         dashboardDate = java.time.LocalDate.now();
         dashboardBody.removeAllViews();
         addText(categoriesReadOnly ? "Действующие категории — Лента" : "Рекомендованные категории — Лента", 23, true);
-        addText("Для загрузки актуальных чеков и категорий нажмите «Обновить». Если потребуется вход, откроется личный кабинет Ленты. Данные хранятся только на этом устройстве.", 15, false);
+        addText("Для загрузки актуальных чеков и категорий нажмите «Обновить». Если потребуется вход, откроется личный кабинет Ленты. История хранится на устройстве. Отправка названий для справочника управляется в разделе «Данные и конфиденциальность».", 15, false);
         addText("Сохранено чеков: " + receipts.length() + ". Доступно категорий: " + categories.length() + ".", 15, false);
         if (!categoryMonth.isEmpty()) addText(categoryMonth, 16, true);
         ImportStatusView.append(this,dashboardBody,journal,receipts,categoriesChecked,this::startSync);

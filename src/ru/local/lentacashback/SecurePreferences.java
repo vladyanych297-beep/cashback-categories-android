@@ -45,7 +45,7 @@ final class SecurePreferences implements SharedPreferences {
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore"); keys.load(null); keys.deleteEntry(KEY_ALIAS);
     }
     private byte[] aad(String name) { return (namespace + "\u0000" + name).getBytes(StandardCharsets.UTF_8); }
-    private String seal(String name, Object value) {
+    String seal(String name, Object value) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key(true)); cipher.updateAAD(aad(name));
             String json = new JSONArray().put(value instanceof Set ? new JSONArray((Set<?>) value) : value).toString();
@@ -56,6 +56,9 @@ final class SecurePreferences implements SharedPreferences {
     private Object read(String name) {
         String sealed = disk.getString(name, null);
         if (sealed == null) return null;
+        return unseal(name, sealed);
+    }
+    Object unseal(String name, String sealed) {
         try {
             String[] parts = sealed.split(":", -1);
             if (parts.length != 3 || !parts[0].equals("v1")) throw new IllegalStateException("Unknown storage format");
