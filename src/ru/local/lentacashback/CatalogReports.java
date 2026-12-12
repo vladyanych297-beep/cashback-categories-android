@@ -17,7 +17,7 @@ final class CatalogReports extends SQLiteOpenHelper {
     static final int JOB_ID = 8121;
     static final int CONSENT_VERSION = 1;
     static final String ENDPOINT = "https://94.180.57.229/v1/unknown-products";
-    static final String EXPLANATION = "Помогите пополнять отдельные товарные справочники магазинов. После согласия приложение автоматически отправляет разработчику по HTTPS название сети и названия товаров, товарная категория которых ему неизвестна. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nДля Ашана, Ленты, Перекрёстка и Пятёрочки товарного справочника пока нет: могут отправляться все названия из загруженных чеков. В Магните отправляются названия, которые не определила товарная группировка.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить здесь; очередь будет удалена. Уже переданные названия останутся в справочниках без привязки к вашему аккаунту.";
+    static final String EXPLANATION = "Помогите пополнять отдельные товарные справочники магазинов. После согласия приложение автоматически отправляет разработчику по HTTPS название сети и названия товаров, товарная категория которых ему неизвестна. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nДля Ашана, Ленты, Перекрёстка и Пятёрочки товарного справочника пока нет: могут отправляться все названия из загруженных чеков. В Магните отправляются названия, которые не определила товарная группировка.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить в разделе «Данные и конфиденциальность»; очередь будет удалена. Уже переданные названия останутся в справочниках без привязки к вашему аккаунту.";
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     final Context context;
     private final SecurePreferences codec;
@@ -156,8 +156,17 @@ final class CatalogReports extends SQLiteOpenHelper {
         changed.run();
     }
     static void ask(android.app.Activity activity, Runnable changed) {
-        new android.app.AlertDialog.Builder(activity).setTitle("Помочь распознавать товары?").setMessage(EXPLANATION)
-                .setPositiveButton("Разрешить отправку", (d, w) -> choose(activity, true, changed))
+        android.widget.TextView message = new android.widget.TextView(activity);
+        message.setText(EXPLANATION); message.setTextSize(16);
+        int padding = (int) (24 * activity.getResources().getDisplayMetrics().density);
+        message.setPadding(padding, padding / 2, padding, padding / 2);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity); scroll.addView(message);
+        android.widget.LinearLayout content = new android.widget.LinearLayout(activity);
+        int height = Math.min((int) (360 * activity.getResources().getDisplayMetrics().density),
+                activity.getResources().getDisplayMetrics().heightPixels / 2);
+        content.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, height));
+        new android.app.AlertDialog.Builder(activity).setTitle("Помочь распознавать товары?").setView(content)
+                .setPositiveButton("Разрешить", (d, w) -> choose(activity, true, changed))
                 .setNegativeButton("Не отправлять", (d, w) -> choose(activity, false, changed))
                 .setOnCancelListener(d -> choose(activity, false, changed)).show();
     }
