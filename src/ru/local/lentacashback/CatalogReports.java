@@ -16,9 +16,9 @@ import org.json.JSONObject;
 
 final class CatalogReports extends SQLiteOpenHelper {
     static final int JOB_ID = 8121;
-    static final int CONSENT_VERSION = 2;
+    static final int CONSENT_VERSION = 3;
     static final String ENDPOINT = "https://94.180.57.229/v1/unknown-products";
-    static final String EXPLANATION = "Помогите пополнять товарный справочник Магнита. После согласия приложение автоматически отправляет разработчику по HTTPS название сети «Магнит» и названия товаров, товарная категория которых ему неизвестна. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nНазвания проверяются по загруженному справочнику Магнита и встроенной группировке. Сервер сопоставляет их с официальным каталогом. Для сетей без доступного каталога сбор и поиск остановлены.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить в разделе «Данные и конфиденциальность»; очередь будет удалена. Уже переданные названия останутся на сервере без привязки к вашему аккаунту.";
+    static final String EXPLANATION = "Помогите распознавать товары Ашана, Ленты, Магнита, Перекрёстка и Пятёрочки. После согласия приложение автоматически отправляет разработчику по HTTPS код сети и названия товаров с неизвестной товарной категорией. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nУ каждой сети отдельный справочник. Точное совпадение проверяется по доступным данным каталога. При наличии подходящего правила название автоматически относится к товарной группе этой сети; такие группы отмечены «по названию». Новые правила загружаются обратно и применяются к сохранённым покупкам.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить в разделе «Данные и конфиденциальность»; очередь будет удалена. Уже переданные названия останутся на сервере без привязки к вашему аккаунту.";
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     final Context context;
     private final SecurePreferences codec;
@@ -43,9 +43,8 @@ final class CatalogReports extends SQLiteOpenHelper {
     void consent(boolean enabled) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
-            db.execSQL("UPDATE settings SET consent=?,prompted=2,notice='' WHERE id=1", new Object[]{enabled ? CONSENT_VERSION : 0});
+            db.execSQL("UPDATE settings SET consent=?,prompted=?,notice='' WHERE id=1", new Object[]{enabled ? CONSENT_VERSION : 0, CONSENT_VERSION});
             if (!enabled) db.delete("queue", null, null);
-            else db.delete("queue", "chain!=?", new String[]{"magnit"});
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         if (!enabled) context.getSystemService(JobScheduler.class).cancel(JOB_ID);
@@ -61,9 +60,8 @@ final class CatalogReports extends SQLiteOpenHelper {
     }
     void enqueue(String chain, JSONArray receipts) throws Exception {
         if (!CatalogProduct.chain(chain)) throw new IllegalArgumentException("Unknown retailer");
-        if (!"magnit".equals(chain)) return;
-        Map<String, String> known;
-        try (CatalogDictionary catalog = new CatalogDictionary(context)) { known = catalog.products(chain); }
+        Map<String, String> known, rules;
+        try (CatalogDictionary catalog = new CatalogDictionary(context)) { known = catalog.products(chain); rules = catalog.rules(chain); }
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
             if (!enabled()) { db.setTransactionSuccessful(); return; }
@@ -77,7 +75,7 @@ final class CatalogReports extends SQLiteOpenHelper {
                 for (int p = 0; p < items.length(); p++) {
                     JSONObject item = items.optJSONObject(p); if (item == null || !(item.opt("name") instanceof String)) continue;
                     String name = CatalogProduct.unknownName(chain, item.optString("name"));
-                    if (name.isEmpty() || known.containsKey(CatalogMerchandise.key(name))) continue;
+                    if (name.isEmpty() || !CatalogMerchandise.category(chain, name, known, rules).equals("Категория товара не определена")) continue;
                     String key = CatalogProduct.key(chain, name);
                     try (Cursor exists = db.rawQuery("SELECT 1 FROM queue WHERE key=?", new String[]{key})) { if (exists.moveToFirst()) continue; }
                     if (pending >= 10000) { notice("Очередь заполнена. Остальные названия проверим при следующем обновлении истории."); break; }
@@ -141,8 +139,13 @@ final class CatalogReports extends SQLiteOpenHelper {
         WORK.execute(() -> {
             try (CatalogReports reports = new CatalogReports(app)) {
                 if (!reports.enabled()) return;
-                try { reports.enqueue("magnit", new JSONArray(SecurePreferences.open(app, "store_magnit_v1").getString("receipts", "[]"))); }
-                catch (Exception error) { reports.notice("История Магнита недоступна для отправки. Обновите магазин."); }
+                String[][] stores = {{"lenta", "MainActivity", "local_history_v1_receipts"}, {"magnit", "store_magnit_v1", "receipts"},
+                    {"auchan", "store_auchan_v1", "receipts"}, {"perekrestok", "store_perekrestok_v1", "receipts"},
+                    {"pyaterochka", "store_pyaterochka_v1", "receipts"}};
+                for (String[] store : stores) {
+                    try { reports.enqueue(store[0], new JSONArray(SecurePreferences.open(app, store[1]).getString(store[2], "[]"))); }
+                    catch (Exception error) { reports.notice("Часть истории недоступна для отправки. Обновите соответствующий магазин."); }
+                }
                 reports.schedule();
             } catch (RuntimeException error) { recordFailure(app); }
         });

@@ -24,15 +24,29 @@ final class CatalogDictionary extends SQLiteOpenHelper {
     private static final java.util.concurrent.ExecutorService WORK = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     CatalogDictionary(Context context) {
-        super(context.getApplicationContext(), "catalog-dictionary.sqlite3", null, 1);
+        super(context.getApplicationContext(), "catalog-dictionary.sqlite3", null, 2);
         setWriteAheadLoggingEnabled(true);
     }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE products(chain TEXT NOT NULL,name_key TEXT NOT NULL,category TEXT NOT NULL,PRIMARY KEY(chain,name_key))");
+        createRules(db);
         db.execSQL("CREATE TABLE versions(chain TEXT PRIMARY KEY,revision TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,notice TEXT NOT NULL DEFAULT '')");
         for (String chain : CHAINS) db.execSQL("INSERT INTO versions(chain) VALUES(?)", new Object[]{chain});
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { throw new IllegalStateException("Unsupported catalog schema"); }
+    private static void createRules(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE rules(chain TEXT NOT NULL,prefix TEXT NOT NULL,category TEXT NOT NULL,PRIMARY KEY(chain,prefix))");
+    }
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion == 1 && newVersion == 2) { createRules(db); db.execSQL("UPDATE versions SET next_attempt=0,notice=''"); }
+        else throw new IllegalStateException("Unsupported catalog schema");
+    }
+    Map<String, String> rules(String chain) {
+        Map<String, String> rows = new HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT prefix,category FROM rules WHERE chain=?", new String[]{chain})) {
+            while (c.moveToNext()) rows.put(c.getString(0), c.getString(1));
+        }
+        return rows;
+    }
     Map<String, String> products(String chain) {
         Map<String, String> rows = new HashMap<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT name_key,category FROM products WHERE chain=?", new String[]{chain})) {
@@ -46,10 +60,9 @@ final class CatalogDictionary extends SQLiteOpenHelper {
         }
     }
     String status(String chain) {
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT checked,notice,(SELECT COUNT(*) FROM products WHERE chain=?) FROM versions WHERE chain=?", new String[]{chain,chain})) {
-            if (!"magnit".equals(chain)) return "Официальный каталог недоступен. Сбор и поиск остановлены.";
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT checked,notice,(SELECT COUNT(*) FROM products WHERE chain=?),(SELECT COUNT(*) FROM rules WHERE chain=?) FROM versions WHERE chain=?", new String[]{chain,chain,chain})) {
             if (!c.moveToFirst()) return "Справочник недоступен.";
-            return (c.getLong(0) > 0 ? "Товаров в справочнике: " + c.getInt(2) + ". " : "Справочник ещё не загружен. ") + c.getString(1);
+            return (c.getLong(0) > 0 ? "Точных названий: " + c.getInt(2) + "; правил по названию: " + c.getInt(3) + ". " : "Справочник ещё не загружен. ") + c.getString(1);
         }
     }
     private boolean reserve(String chain, boolean force) {
@@ -94,8 +107,34 @@ final class CatalogDictionary extends SQLiteOpenHelper {
                     || (source.getPort() != -1 && source.getPort() != 443)) throw new java.io.IOException("Invalid source");
             if (parsed.put(CatalogMerchandise.key(name), category.toString()) != null) throw new java.io.IOException("Duplicate name");
         }
+        JSONArray definitions = value.optJSONArray("rules");
+        Map<String, String> parsedRules = new HashMap<>();
+        if (definitions != null) {
+            if (definitions.length() > 1000) throw new java.io.IOException("Too many rules");
+            for (int i = 0; i < definitions.length(); i++) {
+                JSONObject row = definitions.getJSONObject(i);
+                String prefix = row.getString("prefix");
+                if (prefix.length() < 2 || prefix.length() > 80 || !CatalogMerchandise.typeKey(prefix).equals(prefix)) throw new java.io.IOException("Invalid prefix");
+                if (row.has("whole") && !(row.get("whole") instanceof Boolean)) throw new java.io.IOException("Invalid boundary");
+                JSONArray path = row.getJSONArray("category");
+                if (path.length() < 1 || path.length() > 12) throw new java.io.IOException("Invalid category");
+                StringBuilder category = new StringBuilder();
+                for (int k = 0; k < path.length(); k++) {
+                    String part = path.getString(k);
+                    if (part.trim().isEmpty() || part.length() > 160 || hasControls(part)) throw new java.io.IOException("Invalid category");
+                    if (k > 0) category.append(" › "); category.append(part);
+                }
+                if (parsedRules.containsKey(prefix) || parsedRules.containsKey(prefix + " ")) throw new java.io.IOException("Duplicate prefix");
+                parsedRules.put(prefix + (row.optBoolean("whole") ? " " : ""), category.toString());
+            }
+        }
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
+            db.delete("rules", "chain=?", new String[]{chain});
+            for (Map.Entry<String, String> rule : parsedRules.entrySet()) {
+                ContentValues entry = new ContentValues(); entry.put("chain", chain); entry.put("prefix", rule.getKey()); entry.put("category", rule.getValue());
+                db.insertOrThrow("rules", null, entry);
+            }
             db.delete("products", "chain=?", new String[]{chain});
             for (Map.Entry<String, String> row : parsed.entrySet()) {
                 ContentValues entry = new ContentValues(); entry.put("chain", chain); entry.put("name_key", row.getKey()); entry.put("category", row.getValue());
@@ -110,7 +149,7 @@ final class CatalogDictionary extends SQLiteOpenHelper {
         return false;
     }
     boolean download(String chain, boolean force, CatalogDictionaryJob.Task task) {
-        if (!"magnit".equals(chain)) return true;
+        if (!CatalogProduct.chain(chain)) throw new IllegalArgumentException("Unknown retailer");
         if (!reserve(chain, force)) return true;
         HttpsURLConnection c = null;
         try {
@@ -122,11 +161,6 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             if (task != null && task.cancelled) return false;
             int code = c.getResponseCode();
             if (code == 304 && !revision.isEmpty()) { checked(chain); return true; }
-            if (code == 410) {
-                ContentValues row = new ContentValues(); row.put("next_attempt", Long.MAX_VALUE);
-                row.put("notice", "Официальный каталог недоступен. Сбор и поиск товаров этой сети остановлены.");
-                getWritableDatabase().update("versions", row, "chain=?", new String[]{chain}); return true;
-            }
             if (code == 503) { notice(chain, "Сервер готовит справочник. Проверим автоматически позже."); return false; }
             if (code != 200) throw new java.io.IOException("Catalog unavailable");
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -144,7 +178,7 @@ final class CatalogDictionary extends SQLiteOpenHelper {
         } finally { if (c != null) c.disconnect(); if (task != null) task.connection = null; }
     }
     static void refresh(Context context, String chain, Runnable finished) {
-        if (!"magnit".equals(chain)) return;
+        if (!CatalogProduct.chain(chain)) throw new IllegalArgumentException("Unknown retailer");
         Context app = context.getApplicationContext();
         WORK.execute(() -> {
             try (CatalogDictionary catalog = new CatalogDictionary(app)) { catalog.download(chain, false, null); }

@@ -43,7 +43,7 @@ def validate(value):
         raise ValueError('invalid_fields')
     if type(value['chain']) is not str or value['chain'] not in CHAINS:
         raise ValueError('invalid_chain')
-    if type(value['consent_version']) is not int or value['consent_version'] not in (1, 2):
+    if type(value['consent_version']) is not int or value['consent_version'] not in (1, 2, 3):
         raise ValueError('consent_required')
     items = value['products']
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
@@ -90,7 +90,6 @@ class Application:
             chain = env['PATH_INFO'][len('/v1/catalog/'):]
             if chain not in CHAINS: return reply('404 Not Found', {'code': 'not_found'})
             if env['REQUEST_METHOD'] != 'GET': return reply('405 Method Not Allowed', {'code': 'method_not_allowed'})
-            if chain not in catalog.AVAILABLE: return reply('410 Gone', {'code': 'catalog_source_unavailable'})
             try:
                 with connect(self.path) as db:
                     row = db.execute('SELECT revision,body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()

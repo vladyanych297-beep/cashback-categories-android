@@ -23,7 +23,7 @@ class HTTPTest(unittest.TestCase):
     with self.assertRaises(urllib.error.HTTPError) as caught:urllib.request.urlopen(urllib.request.Request(base+'/v1/catalog/magnit',headers={'If-None-Match':etag}))
     self.assertEqual(caught.exception.code,304);caught.exception.close()
     with self.assertRaises(urllib.error.HTTPError) as caught:urllib.request.urlopen(base+'/v1/catalog/lenta')
-    self.assertEqual(caught.exception.code,410);caught.exception.close()
+    self.assertEqual(caught.exception.code,503);caught.exception.close()
    finally:
     server.task_dispatcher.shutdown();server.close();t.join(timeout=3)
    for command in ['backup','export']:

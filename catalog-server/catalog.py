@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 HOSTS = {'magnit': 'magnit.ru', 'auchan': 'www.auchan.ru', 'lenta': 'lenta.com',
          'perekrestok': 'www.perekrestok.ru', 'pyaterochka': '5ka.ru'}
-AVAILABLE = {'magnit'}
+AVAILABLE = set(HOSTS)
 # Only merchandise departments, excluding campaign/seasonal collections.
 MAGNIT_ROOTS = {'Алкоголь', 'Готовая еда', 'Молочный прилавок', 'Овощи и фрукты',
  'Хлеб и выпечка', 'Бакалея', 'Консервы', 'Птица, мясо', 'Рыба, морепродукты',
@@ -33,6 +33,8 @@ def initialize(db):
     db.execute('''CREATE TABLE IF NOT EXISTS catalog_products (
      chain TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL,
      source_url TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(chain,name_key))''')
+    db.execute('''CREATE TABLE IF NOT EXISTS observation_categories (
+     key TEXT PRIMARY KEY, chain TEXT NOT NULL, category TEXT NOT NULL, basis TEXT NOT NULL, checked INTEGER NOT NULL)''')
     db.execute('''CREATE TABLE IF NOT EXISTS catalog_snapshots (
      chain TEXT PRIMARY KEY, revision TEXT NOT NULL, body BLOB NOT NULL)''')
 
@@ -70,7 +72,7 @@ def publish(db, rows, chains):
             if chain not in HOSTS: raise ValueError('invalid chain')
             subset = [v for v in values if v[0] == chain]
             entries = [{'name': v[2], 'category': json.loads(v[3]), 'source_url': v[4]} for v in subset]
-            payload = {'schema': 1, 'chain': chain, 'products': entries}
+            payload = {'schema': 1, 'chain': chain, 'products': entries, 'rules': load_rules(chain)}
             stable = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
             revision = hashlib.sha256(stable).hexdigest()
             payload['revision'] = revision
@@ -95,27 +97,71 @@ def import_magnit(db, folder):
     return publish(db, rows, {'magnit'})
 
 
+def type_key(name):
+    return ' '.join(''.join(c if c.isalnum() else ' ' for c in normalize(name)).split())
+
+
+def load_rules(chain):
+    value = json.loads((Path(__file__).parent/'rules'/(chain+'.json')).read_text(encoding='utf-8'))
+    if value['chain'] != chain or value['basis'] != 'name_rule': raise ValueError('invalid rules chain')
+    rules = value['rules']
+    seen = set()
+    if len(rules) > 1000: raise ValueError('too many rules')
+    for rule in rules:
+        prefix, category = rule['prefix'], rule['category']
+        if not isinstance(prefix, str) or not 2 <= len(prefix) <= 80 or type_key(prefix) != prefix or prefix in seen:
+            raise ValueError('invalid rule prefix')
+        if 'whole' in rule and type(rule['whole']) is not bool: raise ValueError('invalid boundary')
+        if not isinstance(category, list) or not 1 <= len(category) <= 12 or any(not isinstance(c, str) or not c.strip() or len(c) > 160 or any(unicodedata.category(x).startswith('C') for x in c) for c in category):
+            raise ValueError('invalid rule category')
+        seen.add(prefix)
+    return rules
+
+
+def classify(db, chain, name, rules=None):
+    if chain not in HOSTS: raise ValueError('invalid chain')
+    found = db.execute('SELECT category,source_url FROM catalog_products WHERE chain=? AND name_key=?', (chain, normalize(name))).fetchone()
+    if found: return {'category':json.loads(found[0]), 'basis':'official_exact'}
+    # Rules are a retailer-local app classification, not an official SKU match.
+    if rules is None:
+        row = db.execute('SELECT body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()
+        if row is None: return None
+        rules = json.loads(row[0]).get('rules', [])
+    key = type_key(name)
+    choices = [r for r in rules if key.startswith(r['prefix']) and (not r.get('whole') or len(key) == len(r['prefix']) or not key[len(r['prefix'])].isalpha())]
+    if not choices: return None
+    rule = max(choices, key=lambda r: len(r['prefix']))
+    return {'category':rule['category'], 'basis':'name_rule'}
+
+
 def resolve(path, limit=200):
-    """Use available official dictionaries only; unavailable chains perform no work."""
+    """Fairly revisit every chain; uncertain names stay pending without invented categories."""
     from server import connect
     counts = {'resolved': 0, 'pending': 0}
     with connect(path) as db:
         initialize(db)
         for chain in sorted(AVAILABLE):
-            pending = db.execute("SELECT key,name FROM observations WHERE chain=? AND status!='resolved' ORDER BY first_seen LIMIT ?", (chain, limit)).fetchall()
-            for key, name in pending:
-                found = db.execute('SELECT 1 FROM catalog_products WHERE chain=? AND name_key=?', (chain, normalize(name))).fetchone()
-                if found:
-                    db.execute("UPDATE observations SET status='resolved' WHERE key=?", (key,))
-                    counts['resolved'] += 1
-                else:
-                    counts['pending'] += 1
+            snapshot = db.execute('SELECT body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()
+            rules = json.loads(snapshot[0]).get('rules', []) if snapshot else []
+            rows = db.execute("""SELECT o.key,o.name FROM observations o LEFT JOIN observation_categories c ON c.key=o.key
+             WHERE o.chain=? ORDER BY COALESCE(c.checked,0),o.first_seen,o.key LIMIT ?""", (chain, limit)).fetchall()
+            for key, name in rows:
+                found = classify(db, chain, name, rules)
+                category = json.dumps(found['category'], ensure_ascii=False) if found else ''
+                db.execute('INSERT OR REPLACE INTO observation_categories VALUES(?,?,?,?,?)', (key, chain, category, found['basis'] if found else '', time.time_ns()))
+                db.execute('UPDATE observations SET status=? WHERE key=?', ('resolved' if found else 'unverified', key))
+                counts['resolved' if found else 'pending'] += 1
     return counts
+
+
+def refresh_rules(db):
+    rows = [{'chain':c,'name':n,'category':json.loads(p),'source_url':u} for c,n,p,u in db.execute('SELECT chain,name,category,source_url FROM catalog_products')]
+    return publish(db, rows, set(HOSTS))
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['resolve', 'import-magnit'])
+    parser.add_argument('action', choices=['resolve', 'import-magnit', 'refresh-rules'])
     parser.add_argument('--data', type=Path, default=Path(__file__).parent/'data')
     parser.add_argument('--pages', type=Path)
     args = parser.parse_args()
@@ -125,6 +171,6 @@ def main():
         from server import connect
         with connect(path) as db:
             initialize(db)
-            print('official_products', import_magnit(db, args.pages))
+            print('official_products', import_magnit(db, args.pages) if args.action == 'import-magnit' else refresh_rules(db))
 
 if __name__ == '__main__': main()

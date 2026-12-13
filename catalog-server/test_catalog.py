@@ -30,8 +30,8 @@ class CatalogTest(unittest.TestCase):
   self.publish([self.row()]);self.assertEqual(self.call()[0][1]['ETag'],headers['ETag'])
  def test_chain_isolation(self):
   self.publish([self.row(),self.row('lenta',path=['Молочные продукты'])],{'magnit','lenta'})
-  self.assertTrue(self.call('lenta')[0][0].startswith('410'))
-  self.assertTrue(self.call('auchan')[0][0].startswith('410'))
+  self.assertTrue(self.call('lenta')[0][0].startswith('200'))
+  self.assertTrue(self.call('auchan')[0][0].startswith('503'))
   self.assertTrue(self.call('../observations')[0][0].startswith('404'))
   self.assertTrue(self.call(method='POST')[0][0].startswith('405'))
  def test_private_observation_not_published(self):
@@ -53,11 +53,11 @@ class CatalogTest(unittest.TestCase):
   with connect(self.path) as db:
    for name in names:
     db.executemany('INSERT INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)',validate({'chain':'magnit','consent_version':1,'products':[{'name':name}]}))
-  self.assertEqual(catalog.resolve(self.path),{'resolved':1,'pending':1})
- def test_unavailable_chains_do_not_run(self):
+  self.assertEqual(catalog.resolve(self.path),{'resolved':2,'pending':0})
+ def test_missing_snapshot_keeps_names_pending(self):
   with connect(self.path) as db:
    db.executemany('INSERT INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)',validate({'chain':'lenta','consent_version':2,'products':[{'name':'Молоко 1л'}]}))
-  self.assertEqual(catalog.resolve(self.path),{'resolved':0,'pending':0})
-  self.assertTrue(self.call('lenta')[0][0].startswith('410'))
+  self.assertEqual(catalog.resolve(self.path),{'resolved':0,'pending':1})
+  self.assertTrue(self.call('lenta')[0][0].startswith('503'))
 
 if __name__=='__main__':unittest.main(verbosity=2)

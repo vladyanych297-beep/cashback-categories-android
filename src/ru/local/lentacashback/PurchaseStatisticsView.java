@@ -55,18 +55,16 @@ final class PurchaseStatisticsView {
         panel.setOrientation(LinearLayout.VERTICAL);
         parent.addView(panel);
         render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
-        if ("magnit".equals(chain)) {
-            String before;
-            try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.revision(chain); }
-            catch (RuntimeException unavailable) { before = ""; }
-            final String original = before;
-            CatalogDictionary.refresh(activity, chain, () -> {
-                if (activity.isFinishing() || !panel.isAttachedToWindow()) return;
-                try (CatalogDictionary catalog = new CatalogDictionary(activity)) {
-                    if (!original.equals(catalog.revision(chain))) render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
-                } catch (RuntimeException unavailable) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
-            });
-        }
+        String before;
+        try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.revision(chain); }
+        catch (RuntimeException unavailable) { before = ""; }
+        final String original = before;
+        CatalogDictionary.refresh(activity, chain, () -> {
+            if (activity.isFinishing() || !panel.isAttachedToWindow()) return;
+            try (CatalogDictionary catalog = new CatalogDictionary(activity)) {
+                if (!original.equals(catalog.revision(chain))) render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+            } catch (RuntimeException unavailable) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+        });
     }
 
     private static void render(Activity activity, LinearLayout panel, JSONArray receipts, JSONArray categories,
@@ -143,16 +141,11 @@ final class PurchaseStatisticsView {
         }
         if (report.unmatchedItems > 0) {
             text(activity, panel, "Без подходящей категории кэшбэка — " + money(report.unmatchedCents), 16, true);
-            if (magnit) {
-                java.util.Map<String, String> dictionary = java.util.Collections.emptyMap();
-                try (CatalogDictionary catalog = new CatalogDictionary(activity)) { dictionary = catalog.products(chain); }
-                catch (RuntimeException unavailable) { text(activity, panel, "Сохранённый товарный справочник недоступен. Закройте и откройте отчёт.", 13, false); }
-                text(activity, panel, "Товарные категории магазина", 15, true);
-                for (PurchaseTotals.CategoryTotal category : CatalogMerchandise.group(chain, report.unmatchedProducts, dictionary)) categoryRow(activity, panel, category);
-            } else {
-                text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кэшбэка по правилам приложения.", 13, false);
-                products(activity, panel, report.unmatchedProducts);
-            }
+            java.util.Map<String, String> dictionary = java.util.Collections.emptyMap(), rules = java.util.Collections.emptyMap();
+            try (CatalogDictionary catalog = new CatalogDictionary(activity)) { dictionary = catalog.products(chain); rules = catalog.rules(chain); }
+            catch (RuntimeException unavailable) { text(activity, panel, "Сохранённый товарный справочник недоступен. Закройте и откройте отчёт.", 13, false); }
+            text(activity, panel, "Товарные группы этой сети", 15, true);
+            for (PurchaseTotals.CategoryTotal category : CatalogMerchandise.group(chain, report.unmatchedProducts, dictionary, rules)) categoryRow(activity, panel, category);
         }
         if (report.overlappingItems > 0) text(activity, panel, "Есть товары, подходящие к нескольким категориям. Суммы строк не складываются; общий итог учитывает каждый товар один раз.", 13, false);
         if (!empty.isEmpty()) {

@@ -36,7 +36,7 @@ public final class DataSettingsActivity extends Activity {
         AppUi.text(this, root, AppUi.raw(this, "privacy_policy"), 15);
     }
     private void addCatalogSetting(LinearLayout root) {
-        AppUi.text(this, root, "Общий справочник товаров", 20);
+        AppUi.text(this, root, "Распознавание товаров", 20);
         AppUi.text(this, root, CatalogReports.EXPLANATION, 15);
         catalogSwitch = new android.widget.Switch(this);
         catalogSwitch.setText("Отправлять неизвестные товары");
@@ -44,7 +44,7 @@ public final class DataSettingsActivity extends Activity {
         root.addView(catalogSwitch);
         catalogStatus = AppUi.text(this, root, "", 14);
         AppUi.text(this, root, "Справочники сетей", 20);
-        AppUi.text(this, root, "Приложение автоматически загружает товарный справочник Магнита. Сохранённые покупки распределяются заново при открытии отчёта. Для остальных сетей каталог недоступен; сбор и поиск их товаров остановлены. Загрузка работает и без отправки названий.", 15);
+        AppUi.text(this, root, "Приложение загружает отдельный справочник и правила для каждой сети. Товарные группы «по названию» определяет приложение. Новые данные применяются к сохранённым покупкам при открытии отчёта. Загрузка работает и без отправки названий.", 15);
         dictionaryStatus = AppUi.text(this, root, "", 14);
         updateCatalogSetting();
         catalogSwitch.setOnClickListener(v -> {
