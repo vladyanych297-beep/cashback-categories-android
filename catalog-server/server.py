@@ -1,4 +1,5 @@
-"""Anonymous product observations, isolated by retailer; no public read API."""
+"""Product observations and official catalog snapshots, isolated by retailer."""
+import catalog
 import argparse
 from contextlib import contextmanager
 import csv
@@ -30,6 +31,7 @@ def connect(path):
 def initialize(path):
     with connect(path) as db:
         db.execute('PRAGMA journal_mode=WAL')
+        catalog.initialize(db)
         db.execute('''CREATE TABLE IF NOT EXISTS observations (
           key TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL,
           product_id TEXT NOT NULL, barcode TEXT NOT NULL,
@@ -41,7 +43,7 @@ def validate(value):
         raise ValueError('invalid_fields')
     if type(value['chain']) is not str or value['chain'] not in CHAINS:
         raise ValueError('invalid_chain')
-    if type(value['consent_version']) is not int or value['consent_version'] != 1:
+    if type(value['consent_version']) is not int or value['consent_version'] not in (1, 2):
         raise ValueError('consent_required')
     items = value['products']
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
@@ -82,6 +84,23 @@ class Application:
             try:
                 with connect(self.path) as db: db.execute('SELECT 1 FROM observations LIMIT 1').fetchone()
                 return reply('200 OK', {'status': 'ok'})
+            except sqlite3.Error:
+                return reply('503 Service Unavailable', {'code': 'storage_unavailable'})
+        if env['PATH_INFO'].startswith('/v1/catalog/'):
+            chain = env['PATH_INFO'][len('/v1/catalog/'):]
+            if chain not in CHAINS: return reply('404 Not Found', {'code': 'not_found'})
+            if env['REQUEST_METHOD'] != 'GET': return reply('405 Method Not Allowed', {'code': 'method_not_allowed'})
+            if chain not in catalog.AVAILABLE: return reply('410 Gone', {'code': 'catalog_source_unavailable'})
+            try:
+                with connect(self.path) as db:
+                    row = db.execute('SELECT revision,body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()
+                if row is None: return reply('503 Service Unavailable', {'code': 'catalog_pending'})
+                etag = '"' + row[0] + '"'
+                headers = [('ETag', etag), ('Cache-Control', 'public, max-age=3600'), ('X-Content-Type-Options', 'nosniff')]
+                if env.get('HTTP_IF_NONE_MATCH') == etag:
+                    start('304 Not Modified', headers); return []
+                start('200 OK', headers + [('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(row[1])))])
+                return [row[1]]
             except sqlite3.Error:
                 return reply('503 Service Unavailable', {'code': 'storage_unavailable'})
         if env['PATH_INFO'] != '/v1/unknown-products':

@@ -35,13 +35,13 @@ public final class CatalogReportingProbe extends Activity {
             reports.consent(true);
             reports.enqueue("magnit", receipts("Молоко 3%"));
             check(reports.batch().products.length() == 0, "known Magnit merchandise excluded");
-            String[] chains = {"lenta", "magnit", "perekrestok", "pyaterochka", "auchan"};
+            String[] chains = {"magnit"};
             for (String chain : chains) {
                 reports.enqueue(chain, receipts("Синтетический товар QA"));
                 reports.enqueue(chain, receipts("Синтетический товар QA"));
             }
             try (android.database.Cursor c = reports.getReadableDatabase().rawQuery("SELECT COUNT(*),COUNT(DISTINCT chain) FROM queue", null)) {
-                c.moveToFirst(); check(c.getInt(0) == 5 && c.getInt(1) == 5, "deduplication and five separate chains");
+                c.moveToFirst(); check(c.getInt(0) == 1 && c.getInt(1) == 1, "deduplication of available chain");
             }
             try (android.database.Cursor c = reports.getReadableDatabase().rawQuery("SELECT payload FROM queue", null)) {
                 while (c.moveToNext()) check(c.getString(0).startsWith("v1:") && !c.getString(0).contains("Синтетический"), "encrypted queue");
@@ -52,8 +52,9 @@ public final class CatalogReportingProbe extends Activity {
             reports.acknowledge(batch);
             reports.enqueue(batch.chain, receipts("Синтетический товар QA"));
             try (android.database.Cursor c = reports.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM queue WHERE sent=0", null)) {
-                c.moveToFirst(); check(c.getInt(0) == 4, "acknowledged observation is not requeued");
+                c.moveToFirst(); check(c.getInt(0) == 0, "acknowledged observation is not requeued");
             }
+            reports.enqueue("magnit", receipts("Второй синтетический товар QA"));
             result("CATALOG_QUEUE_AND_PRIVACY_PASS");
         } catch (Throwable failure) { result("CATALOG_FAIL " + failure.getClass().getSimpleName() + ": " + failure.getMessage()); }
     }

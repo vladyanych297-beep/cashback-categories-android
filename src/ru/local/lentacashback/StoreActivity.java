@@ -123,6 +123,7 @@ abstract class StoreActivity extends Activity {
         makeUi();
         renderDashboard();
         CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
+        CatalogDictionary.refresh(this, CatalogProduct.chainForStore(storeName()), null);
     }
 
     private void makeUi() {
@@ -437,6 +438,7 @@ abstract class StoreActivity extends Activity {
         prefs().edit().putBoolean("categories_read_only", categoriesReadOnly).putInt("categories_schema", categorySchemaVersion())
                 .putString("categories", categories.toString()).putString("month", categoryMonth).putInt("category_limit", categoryLimit).putString("categories_checked", categoriesChecked).apply();
         CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
+        CatalogDictionary.refresh(this, CatalogProduct.chainForStore(storeName()), null);
         phase = Phase.IDLE;
         say("Готово: " + receipts.length() + " чеков, " + categories.length() + " категорий. "
                 + (!historyComplete && requireCompleteHistoryForRecommendations() ? "История неполна: недоступных чеков — " + failedReceipts + "." : categoriesReadOnly ? "Действующие категории обновлены. Новый выбор пока недоступен." : "Выбор требует вашего подтверждения."));

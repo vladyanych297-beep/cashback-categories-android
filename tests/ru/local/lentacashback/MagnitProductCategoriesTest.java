@@ -86,7 +86,7 @@ public final class MagnitProductCategoriesTest {
         PurchaseTotals.Receipt summary = new PurchaseTotals.Receipt("summary", date.toString(), Collections.emptyList(), 500.0);
         PurchaseTotals.Report report = PurchaseTotals.calculate(Arrays.asList(receipt, receipt, older, summary),
             Arrays.asList("Кисломолочка"), date, date);
-        List<PurchaseTotals.CategoryTotal> groups = MagnitProductCategories.group(report.unmatchedProducts);
+        List<PurchaseTotals.CategoryTotal> groups = CatalogMerchandise.group("magnit", report.unmatchedProducts, Collections.emptyMap());
         check(groups.size() == 3, "Missing or duplicate product groups");
         check(groups.get(0).name.equals("Молочный прилавок"), "Groups not sorted by spend");
         check(groups.get(0).cents == 9020 && groups.get(0).items == 3, "Aggregation/return/kopecks changed");
@@ -103,10 +103,10 @@ public final class MagnitProductCategoriesTest {
         check(cents == report.unmatchedCents && items == report.unmatchedItems, "Fallback loses money/items");
         check(report.unitemizedCents == 50000, "Unitemized receipt incorrectly classified");
         check(report.totalCents == 21050, "Original report total changed");
-        check(MagnitProductCategories.group(Collections.emptyMap()).isEmpty(), "Empty list creates groups");
+        check(CatalogMerchandise.group("magnit", Collections.emptyMap(), Collections.emptyMap()).isEmpty(), "Empty list creates groups");
         PurchaseTotals.Report noCashback = PurchaseTotals.calculate(Arrays.asList(receipt), Collections.emptyList(), date, date);
         long all = 0;
-        for (PurchaseTotals.CategoryTotal group : MagnitProductCategories.group(noCashback.unmatchedProducts)) all += group.cents;
+        for (PurchaseTotals.CategoryTotal group : CatalogMerchandise.group("magnit", noCashback.unmatchedProducts, Collections.emptyMap())) all += group.cents;
         check(all == noCashback.totalCents, "Missing cashback categories loses goods");
         System.out.println("PASS: " + cases.length + " product category cases; fallback preserves dates, duplicates, returns, kopecks, unknowns and cashback priority.");
     }

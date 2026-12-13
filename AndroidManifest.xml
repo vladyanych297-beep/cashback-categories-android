@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.esi.cashback.free" android:versionCode="42" android:versionName="1.4.18">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.esi.cashback.free" android:versionCode="43" android:versionName="1.4.19">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -12,6 +12,7 @@
         android:label="Кэшбэк - умный выбор"
         android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
+        <service android:name="ru.local.lentacashback.CatalogDictionaryJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name="ru.local.lentacashback.CatalogReportJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <activity android:name="ru.local.lentacashback.MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

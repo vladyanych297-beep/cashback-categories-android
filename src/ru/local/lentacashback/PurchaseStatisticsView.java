@@ -38,7 +38,7 @@ final class PurchaseStatisticsView {
             if (!siteNotice.isEmpty()) text(activity, body, siteNotice, 14, false);
             LocalDate earliest = siteStart != null && siteStart.isAfter(start) ? siteStart : start;
             if (earliest.isAfter(end)) text(activity, body, "В пределах 90 дней сайт не предоставляет историю покупок.", 15, false);
-            else append(activity, body, receipts, categories, prefs, earliest, end, store.equals("Магнит"));
+            else append(activity, body, receipts, categories, prefs, earliest, end, CatalogProduct.chainForStore(store));
             screen.show();
             screen.getWindow().setLayout(-1, -1);
         });
@@ -50,15 +50,28 @@ final class PurchaseStatisticsView {
     }
 
     static void append(Activity activity, LinearLayout parent, JSONArray receipts, JSONArray categories,
-                       SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, boolean magnit) {
+                       SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, String chain) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         parent.addView(panel);
-        render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
+        render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+        if ("magnit".equals(chain)) {
+            String before;
+            try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.revision(chain); }
+            catch (RuntimeException unavailable) { before = ""; }
+            final String original = before;
+            CatalogDictionary.refresh(activity, chain, () -> {
+                if (activity.isFinishing() || !panel.isAttachedToWindow()) return;
+                try (CatalogDictionary catalog = new CatalogDictionary(activity)) {
+                    if (!original.equals(catalog.revision(chain))) render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+                } catch (RuntimeException unavailable) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+            });
+        }
     }
 
     private static void render(Activity activity, LinearLayout panel, JSONArray receipts, JSONArray categories,
-                               SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, boolean magnit) {
+                               SharedPreferences prefs, LocalDate defaultStart, LocalDate defaultEnd, String chain) {
+        boolean magnit = "magnit".equals(chain);
         panel.removeAllViews();
         LocalDate savedStart = defaultStart, savedEnd = defaultEnd;
         try {
@@ -76,15 +89,15 @@ final class PurchaseStatisticsView {
         panel.addView(dates);
         button(activity, dates, "С " + DATE.format(start), () -> pickDate(activity, start, defaultStart, end, chosen -> {
             prefs.edit().putString("purchase_report_start", chosen.toString()).putString("purchase_report_end", end.toString()).apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
         }), true);
         button(activity, dates, "По " + DATE.format(end), () -> pickDate(activity, end, start, defaultEnd, chosen -> {
             prefs.edit().putString("purchase_report_start", start.toString()).putString("purchase_report_end", chosen.toString()).apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
         }), true);
         button(activity, panel, "Сбросить период", () -> {
             prefs.edit().remove("purchase_report_start").remove("purchase_report_end").apply();
-            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, magnit);
+            render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
         }, false);
 
         List<PurchaseTotals.Receipt> parsed = new ArrayList<>();
@@ -131,10 +144,11 @@ final class PurchaseStatisticsView {
         if (report.unmatchedItems > 0) {
             text(activity, panel, "Без подходящей категории кэшбэка — " + money(report.unmatchedCents), 16, true);
             if (magnit) {
-                text(activity, panel, "Категории товаров Магнита · по названиям в чеках", 15, true);
-                for (PurchaseTotals.CategoryTotal category : MagnitProductCategories.group(report.unmatchedProducts)) {
-                    categoryRow(activity, panel, category);
-                }
+                java.util.Map<String, String> dictionary = java.util.Collections.emptyMap();
+                try (CatalogDictionary catalog = new CatalogDictionary(activity)) { dictionary = catalog.products(chain); }
+                catch (RuntimeException unavailable) { text(activity, panel, "Сохранённый товарный справочник недоступен. Закройте и откройте отчёт.", 13, false); }
+                text(activity, panel, "Товарные категории магазина", 15, true);
+                for (PurchaseTotals.CategoryTotal category : CatalogMerchandise.group(chain, report.unmatchedProducts, dictionary)) categoryRow(activity, panel, category);
             } else {
                 text(activity, panel, "Позиций: " + report.unmatchedItems + ". Название товара не соответствует доступным категориям кэшбэка по правилам приложения.", 13, false);
                 products(activity, panel, report.unmatchedProducts);

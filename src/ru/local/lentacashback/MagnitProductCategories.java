@@ -1,9 +1,5 @@
 package ru.local.lentacashback;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 final class MagnitProductCategories {
@@ -46,25 +42,4 @@ final class MagnitProductCategories {
         return "Категория товара не определена";
     }
 
-    static List<PurchaseTotals.CategoryTotal> group(Map<String, PurchaseTotals.ProductTotal> products) {
-        Map<String, PurchaseTotals.CategoryTotal> groups = new LinkedHashMap<>();
-        for (Map.Entry<String, PurchaseTotals.ProductTotal> entry : products.entrySet()) {
-            PurchaseTotals.ProductTotal product = entry.getValue();
-            String name = category(product.name);
-            PurchaseTotals.CategoryTotal group = groups.get(name);
-            if (group == null) {
-                group = new PurchaseTotals.CategoryTotal(name);
-                groups.put(name, group);
-            }
-            group.cents += product.cents;
-            group.items += product.items;
-            group.products.put(entry.getKey(), product);
-        }
-        List<PurchaseTotals.CategoryTotal> result = new ArrayList<>(groups.values());
-        result.sort((a, b) -> {
-            int amount = Long.compare(b.cents, a.cents);
-            return amount != 0 ? amount : a.name.compareTo(b.name);
-        });
-        return result;
-    }
 }

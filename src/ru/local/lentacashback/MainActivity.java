@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
         addText(root, "Неофициальное приложение. Не связано с торговыми сетями.", 12, Color.rgb(100, 105, 115));
         addText(root, "© 2026 ESI.Company", 12, Color.rgb(100, 105, 115));
         CatalogReports.promptOnce(this);
+        CatalogDictionary.schedule(this);
     }
 
     private void showProjectSupport() {

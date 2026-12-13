@@ -1,0 +1,160 @@
+package ru.local.lentacashback;
+
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class CatalogDictionary extends SQLiteOpenHelper {
+    static final int JOB_ID = 8122;
+    static final String[] CHAINS = {"auchan", "lenta", "magnit", "perekrestok", "pyaterochka"};
+    private static final java.util.concurrent.ExecutorService WORK = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final int MAX_BYTES = 16 * 1024 * 1024;
+    CatalogDictionary(Context context) {
+        super(context.getApplicationContext(), "catalog-dictionary.sqlite3", null, 1);
+        setWriteAheadLoggingEnabled(true);
+    }
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE products(chain TEXT NOT NULL,name_key TEXT NOT NULL,category TEXT NOT NULL,PRIMARY KEY(chain,name_key))");
+        db.execSQL("CREATE TABLE versions(chain TEXT PRIMARY KEY,revision TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,notice TEXT NOT NULL DEFAULT '')");
+        for (String chain : CHAINS) db.execSQL("INSERT INTO versions(chain) VALUES(?)", new Object[]{chain});
+    }
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { throw new IllegalStateException("Unsupported catalog schema"); }
+    Map<String, String> products(String chain) {
+        Map<String, String> rows = new HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT name_key,category FROM products WHERE chain=?", new String[]{chain})) {
+            while (c.moveToNext()) rows.put(c.getString(0), c.getString(1));
+        }
+        return rows;
+    }
+    String revision(String chain) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT revision FROM versions WHERE chain=?", new String[]{chain})) {
+            return c.moveToFirst() ? c.getString(0) : "";
+        }
+    }
+    String status(String chain) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT checked,notice,(SELECT COUNT(*) FROM products WHERE chain=?) FROM versions WHERE chain=?", new String[]{chain,chain})) {
+            if (!"magnit".equals(chain)) return "Официальный каталог недоступен. Сбор и поиск остановлены.";
+            if (!c.moveToFirst()) return "Справочник недоступен.";
+            return (c.getLong(0) > 0 ? "Товаров в справочнике: " + c.getInt(2) + ". " : "Справочник ещё не загружен. ") + c.getString(1);
+        }
+    }
+    private boolean reserve(String chain, boolean force) {
+        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
+        try {
+            ContentValues row = new ContentValues(); row.put("next_attempt", System.currentTimeMillis() + 6 * 3600000L);
+            int changed = db.update("versions", row, "chain=? AND next_attempt<=?", new String[]{chain, Long.toString(System.currentTimeMillis() + (force ? 6 * 3600000L : 0))});
+            db.setTransactionSuccessful(); return changed == 1;
+        } finally { db.endTransaction(); }
+    }
+    private void notice(String chain, String text) {
+        ContentValues row = new ContentValues(); row.put("notice", text);
+        getWritableDatabase().update("versions", row, "chain=?", new String[]{chain});
+    }
+    private void checked(String chain) {
+        ContentValues row = new ContentValues(); row.put("checked", System.currentTimeMillis()); row.put("notice", "");
+        getWritableDatabase().update("versions", row, "chain=?", new String[]{chain});
+    }
+    void replace(String chain, JSONObject value) throws Exception {
+        if (!CatalogProduct.chain(chain) || value.getInt("schema") != 1 || !chain.equals(value.getString("chain"))) throw new java.io.IOException("Invalid chain/schema");
+        String revision = value.getString("revision");
+        if (!revision.matches("[0-9a-f]{64}")) throw new java.io.IOException("Invalid revision");
+        JSONArray entries = value.getJSONArray("products");
+        if (entries.length() > 50000) throw new java.io.IOException("Catalog too large");
+        Map<String, String> parsed = new HashMap<>();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject row = entries.getJSONObject(i);
+            String name = row.getString("name");
+            if (name.length() < 2 || name.length() > 300 || CatalogMerchandise.key(name).isEmpty() || hasControls(name)) throw new java.io.IOException("Invalid name");
+            JSONArray path = row.getJSONArray("category");
+            if (path.length() < 1 || path.length() > 12) throw new java.io.IOException("Invalid category");
+            StringBuilder category = new StringBuilder();
+            for (int j = 0; j < path.length(); j++) {
+                String part = path.getString(j);
+                if (part.trim().isEmpty() || part.length() > 160 || hasControls(part)) throw new java.io.IOException("Invalid category");
+                if (j > 0) category.append(" › "); category.append(part);
+            }
+            URL source = new URL(row.getString("source_url"));
+            String[] hosts = {"www.auchan.ru", "lenta.com", "magnit.ru", "www.perekrestok.ru", "5ka.ru"};
+            int index = java.util.Arrays.asList(CHAINS).indexOf(chain);
+            if (!"https".equals(source.getProtocol()) || !hosts[index].equals(source.getHost()) || source.getUserInfo() != null
+                    || (source.getPort() != -1 && source.getPort() != 443)) throw new java.io.IOException("Invalid source");
+            if (parsed.put(CatalogMerchandise.key(name), category.toString()) != null) throw new java.io.IOException("Duplicate name");
+        }
+        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
+        try {
+            db.delete("products", "chain=?", new String[]{chain});
+            for (Map.Entry<String, String> row : parsed.entrySet()) {
+                ContentValues entry = new ContentValues(); entry.put("chain", chain); entry.put("name_key", row.getKey()); entry.put("category", row.getValue());
+                db.insertOrThrow("products", null, entry);
+            }
+            ContentValues version = new ContentValues(); version.put("revision", revision); version.put("checked", System.currentTimeMillis()); version.put("notice", "");
+            db.update("versions", version, "chain=?", new String[]{chain}); db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+    private static boolean hasControls(String text) {
+        for (int i = 0; i < text.length(); i++) if (Character.isISOControl(text.charAt(i))) return true;
+        return false;
+    }
+    boolean download(String chain, boolean force, CatalogDictionaryJob.Task task) {
+        if (!"magnit".equals(chain)) return true;
+        if (!reserve(chain, force)) return true;
+        HttpsURLConnection c = null;
+        try {
+            c = (HttpsURLConnection) new URL("https://94.180.57.229/v1/catalog/" + chain).openConnection();
+            if (task != null) task.connection = c;
+            c.setConnectTimeout(15000); c.setReadTimeout(20000); c.setInstanceFollowRedirects(false);
+            String revision = revision(chain);
+            if (!revision.isEmpty()) c.setRequestProperty("If-None-Match", "\"" + revision + "\"");
+            if (task != null && task.cancelled) return false;
+            int code = c.getResponseCode();
+            if (code == 304 && !revision.isEmpty()) { checked(chain); return true; }
+            if (code == 410) {
+                ContentValues row = new ContentValues(); row.put("next_attempt", Long.MAX_VALUE);
+                row.put("notice", "Официальный каталог недоступен. Сбор и поиск товаров этой сети остановлены.");
+                getWritableDatabase().update("versions", row, "chain=?", new String[]{chain}); return true;
+            }
+            if (code == 503) { notice(chain, "Сервер готовит справочник. Проверим автоматически позже."); return false; }
+            if (code != 200) throw new java.io.IOException("Catalog unavailable");
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream input = c.getInputStream()) {
+                byte[] buffer = new byte[8192]; int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (bytes.size() + count > MAX_BYTES || (task != null && task.cancelled)) throw new java.io.IOException("Catalog interrupted/oversize");
+                    bytes.write(buffer, 0, count);
+                }
+            }
+            if (task != null && task.cancelled) return false;
+            replace(chain, new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8))); return true;
+        } catch (Exception error) {
+            notice(chain, "Не удалось обновить справочник. Используем сохранённые данные; повторим автоматически."); return false;
+        } finally { if (c != null) c.disconnect(); if (task != null) task.connection = null; }
+    }
+    static void refresh(Context context, String chain, Runnable finished) {
+        if (!"magnit".equals(chain)) return;
+        Context app = context.getApplicationContext();
+        WORK.execute(() -> {
+            try (CatalogDictionary catalog = new CatalogDictionary(app)) { catalog.download(chain, false, null); }
+            catch (RuntimeException error) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+            finally { if (finished != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(finished); }
+        });
+    }
+    static void schedule(Context context) {
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler.getPendingJob(JOB_ID) == null) scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, CatalogDictionaryJob.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(24 * 3600000L).build());
+    }
+}

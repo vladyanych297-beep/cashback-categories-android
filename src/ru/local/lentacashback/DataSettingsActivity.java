@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 public final class DataSettingsActivity extends Activity {
     private android.widget.Switch catalogSwitch;
     private android.widget.TextView catalogStatus;
+    private android.widget.TextView dictionaryStatus;
     private final android.os.Handler catalogHandler = new android.os.Handler();
     private final Runnable refreshCatalog = new Runnable() {
         @Override public void run() { updateCatalogSetting(); catalogHandler.postDelayed(this, 3000); }
@@ -42,6 +43,9 @@ public final class DataSettingsActivity extends Activity {
         catalogSwitch.setMinHeight((int) (48 * getResources().getDisplayMetrics().density));
         root.addView(catalogSwitch);
         catalogStatus = AppUi.text(this, root, "", 14);
+        AppUi.text(this, root, "Справочники сетей", 20);
+        AppUi.text(this, root, "Приложение автоматически загружает товарный справочник Магнита. Сохранённые покупки распределяются заново при открытии отчёта. Для остальных сетей каталог недоступен; сбор и поиск их товаров остановлены. Загрузка работает и без отправки названий.", 15);
+        dictionaryStatus = AppUi.text(this, root, "", 14);
         updateCatalogSetting();
         catalogSwitch.setOnClickListener(v -> {
             if (catalogSwitch.isChecked()) { catalogSwitch.setChecked(false); CatalogReports.ask(this, this::updateCatalogSetting); }
@@ -53,6 +57,12 @@ public final class DataSettingsActivity extends Activity {
         try (CatalogReports reports = new CatalogReports(this)) {
             catalogSwitch.setChecked(reports.enabled()); catalogStatus.setText(reports.status());
         } catch (RuntimeException error) { catalogSwitch.setChecked(false); catalogStatus.setText("Настройка отправки недоступна. Закройте и откройте этот раздел."); }
+        try (CatalogDictionary catalog = new CatalogDictionary(this)) {
+            String[] names = {"Ашан", "Лента", "Магнит", "Перекрёсток", "Пятёрочка"};
+            StringBuilder status = new StringBuilder();
+            for (int i = 0; i < names.length; i++) status.append(names[i]).append(": ").append(catalog.status(CatalogDictionary.CHAINS[i])).append('\n');
+            dictionaryStatus.setText(status);
+        } catch (RuntimeException error) { dictionaryStatus.setText("Справочники недоступны. Закройте и откройте этот раздел."); }
     }
     @Override protected void onResume() { super.onResume(); catalogHandler.post(refreshCatalog); }
     @Override protected void onPause() { catalogHandler.removeCallbacks(refreshCatalog); super.onPause(); }
