@@ -30,6 +30,9 @@ def official(chain, url):
 
 
 def initialize(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS catalog_identities (
+      chain TEXT NOT NULL,product_id TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,
+      source_url TEXT NOT NULL,checked INTEGER NOT NULL,PRIMARY KEY(chain,product_id))''')
     db.execute('''CREATE TABLE IF NOT EXISTS catalog_products (
      chain TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL,
      source_url TEXT NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY(chain,name_key))''')
@@ -143,10 +146,15 @@ def resolve(path, limit=200):
         for chain in sorted(AVAILABLE):
             snapshot = db.execute('SELECT body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()
             rules = json.loads(snapshot[0]).get('rules', []) if snapshot else []
-            rows = db.execute("""SELECT o.key,o.name FROM observations o LEFT JOIN observation_categories c ON c.key=o.key
+            rows = db.execute("""SELECT o.key,o.name,o.product_id FROM observations o LEFT JOIN observation_categories c ON c.key=o.key
              WHERE o.chain=? ORDER BY COALESCE(c.checked,0),o.first_seen,o.key LIMIT ?""", (chain, limit)).fetchall()
-            for key, name in rows:
-                found = classify(db, chain, name, rules)
+            for key, name, product_id in rows:
+                if product_id:
+                    identity = db.execute('SELECT category FROM catalog_identities WHERE chain=? AND product_id=?',
+                                          (chain, product_id)).fetchone()
+                    found = {'category': json.loads(identity[0]), 'basis': 'official_id'} if identity else None
+                else:
+                    found = classify(db, chain, name, rules)
                 category = json.dumps(found['category'], ensure_ascii=False) if found else ''
                 db.execute('INSERT OR REPLACE INTO observation_categories VALUES(?,?,?,?,?)', (key, chain, category, found['basis'] if found else '', time.time_ns()))
                 db.execute('UPDATE observations SET status=? WHERE key=?', ('resolved' if found else 'unverified', key))

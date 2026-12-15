@@ -47,7 +47,7 @@ public final class RecommendationEngine {
     static boolean eligible(JSONObject category, JSONObject item) {
         if(item==null || !item.optBoolean("cashbackEligible",true) || item.optDouble("paid",0)<=0)return false;
         boolean base=category.optBoolean("base",CashbackRules.isBase(category.optString("name")));
-        if(!base && !matches(category.optString("name"),item.optString("name")))return false;
+        if(!base && !matches(category.optString("name"),item.optString("catalogName",item.optString("name"))))return false;
         boolean excludes=base || (category.has("allowsDiscounted") && !category.optBoolean("allowsDiscounted"));
         return !excludes || !item.optBoolean("discounted",false);
     }

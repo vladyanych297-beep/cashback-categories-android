@@ -1,5 +1,6 @@
 """Product observations and official catalog snapshots, isolated by retailer."""
 import catalog
+import live_lookup
 import argparse
 from contextlib import contextmanager
 import csv
@@ -43,7 +44,7 @@ def validate(value):
         raise ValueError('invalid_fields')
     if type(value['chain']) is not str or value['chain'] not in CHAINS:
         raise ValueError('invalid_chain')
-    if type(value['consent_version']) is not int or value['consent_version'] not in (1, 2, 3):
+    if type(value['consent_version']) is not int or value['consent_version'] not in (1, 2, 3, 4):
         raise ValueError('consent_required')
     items = value['products']
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
@@ -69,7 +70,16 @@ def validate(value):
 
 
 class Application:
-    def __init__(self, path):
+    def __init__(self, path, lenta_store=None, auchan_merchant=None, magnit_store=None):
+        if lenta_store is not None and (type(lenta_store) is not int or lenta_store <= 0):
+            raise ValueError("invalid_lenta_store")
+        if auchan_merchant is not None and (type(auchan_merchant) is not int or auchan_merchant <= 0):
+            raise ValueError("invalid_auchan_merchant")
+        if magnit_store is not None and (type(magnit_store) is not int or magnit_store <= 0):
+            raise ValueError("invalid_magnit_store")
+        self.magnit_store = magnit_store
+        self.auchan_merchant = auchan_merchant
+        self.lenta_store = lenta_store
         self.path = path
         initialize(path)
         self.lock = threading.Lock()
@@ -102,7 +112,7 @@ class Application:
                 return [row[1]]
             except sqlite3.Error:
                 return reply('503 Service Unavailable', {'code': 'storage_unavailable'})
-        if env['PATH_INFO'] != '/v1/unknown-products':
+        if env['PATH_INFO'] not in ('/v1/unknown-products', '/v1/recognize-products'):
             return reply('404 Not Found', {'code': 'not_found'})
         if env['REQUEST_METHOD'] != 'POST':
             return reply('405 Method Not Allowed', {'code': 'method_not_allowed'})
@@ -121,7 +131,10 @@ class Application:
                 return reply('413 Payload Too Large', {'code': 'invalid_size'})
             raw = env['wsgi.input'].read(length)
             if len(raw) != length: raise ValueError('incomplete_body')
-            rows = validate(json.loads(raw))
+            value = json.loads(raw)
+            rows = validate(value)
+            if env['PATH_INFO'] == '/v1/recognize-products' and value['consent_version'] != 4:
+                return reply('400 Bad Request', {'code': 'consent_required'})
         except (ValueError, TypeError, UnicodeError, RecursionError):
             return reply('400 Bad Request', {'code': 'invalid_payload'})
         try:
@@ -129,15 +142,114 @@ class Application:
                 before = db.total_changes
                 db.executemany('INSERT OR IGNORE INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)', rows)
                 inserted = db.total_changes - before
-            return reply('200 OK', {'accepted': len(rows), 'inserted': inserted})
+            result = {'accepted': len(rows), 'inserted': inserted}
+            if env['PATH_INFO'] == '/v1/recognize-products':
+                result['chain'] = rows[0][1]
+                result['results'] = self.recognize(rows)
+            return reply('200 OK', result)
         except sqlite3.Error:
             return reply('503 Service Unavailable', {'code': 'storage_unavailable'})
+
+
+    def recognize(self, observations):
+        """Serve every cached match now; bounded live discovery never invents membership."""
+        results, discovered = [], []
+        deadline = time.monotonic() + 5
+        taxonomy = None
+        magnit_taxonomy = None
+        upstream_failed = False
+        for key, chain, name, product_id, *_ in observations:
+            with connect(self.path) as db:
+                if product_id:
+                    cached = db.execute('SELECT name,category,source_url FROM catalog_identities WHERE chain=? AND product_id=?',
+                                        (chain, product_id)).fetchone()
+                else:
+                    cached = db.execute('SELECT name,category,source_url FROM catalog_products WHERE chain=? AND name_key=?',
+                                        (chain, catalog.normalize(name))).fetchone()
+            if cached:
+                results.append({'name': name, 'status': 'official_exact', 'product_name': cached[0],
+                                'category': json.loads(cached[1]), 'source_url': cached[2],
+                                **({'product_id': product_id} if product_id else {})})
+                continue
+            found = []
+            status = 'source_unavailable'
+            if chain == 'lenta' and not product_id and self.lenta_store is not None and not upstream_failed:
+                status = 'lookup_deferred'
+                if time.monotonic() < deadline:
+                    try:
+                        if taxonomy is None:
+                            taxonomy = live_lookup.fetch('categories', self.lenta_store, timeout=4)
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0:
+                            found = live_lookup.lookup_lenta(name, self.lenta_store, taxonomy, timeout=min(4, remaining))
+                            status = 'not_found'
+                    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                        upstream_failed = True
+                        status = 'source_unavailable'
+            if chain == 'auchan' and self.auchan_merchant is not None and not upstream_failed:
+                status = 'lookup_deferred'
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    try:
+                        found = live_lookup.lookup_auchan(name, self.auchan_merchant, timeout=min(4, remaining),
+                                                               **({"product_id": product_id} if product_id else {}))
+                        status = 'not_found'
+                    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                        upstream_failed = True
+                        status = 'source_unavailable'
+            if chain == 'magnit' and not product_id and self.magnit_store is not None and not upstream_failed:
+                status = 'lookup_deferred'
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    try:
+                        if magnit_taxonomy is None:
+                            magnit_taxonomy = live_lookup.magnit_fetch(self.magnit_store, min(4, remaining))
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0:
+                            found = live_lookup.lookup_magnit(name, self.magnit_store, magnit_taxonomy, timeout=min(4, remaining))
+                            status = 'not_found'
+                    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                        upstream_failed = True
+                        status = 'source_unavailable'
+            if found:
+                row = found[0]
+                discovered.extend(found)
+                results.append({'name': name, 'status': 'official_exact', 'product_name': row['name'],
+                                'category': row['category'], 'source_url': row['source_url'],
+                                **({'product_id': product_id} if product_id else {})})
+            else:
+                results.append({'name': name, 'status': status, **({'product_id': product_id} if product_id else {})})
+        if discovered:
+            chain = observations[0][1]
+            with connect(self.path) as db:
+                # Serialize snapshot read+merge to avoid losing another request's discoveries.
+                db.execute('BEGIN IMMEDIATE')
+                existing = [{'chain': chain, 'name': n, 'category': json.loads(c), 'source_url': u}
+                            for n, c, u in db.execute('SELECT name,category,source_url FROM catalog_products WHERE chain=?', (chain,))]
+                catalog.publish(db, existing + discovered, {chain})
+                for row in discovered:
+                    if row.get('product_id'):
+                        db.execute('INSERT OR REPLACE INTO catalog_identities VALUES(?,?,?,?,?,?)',
+                                   (chain, row['product_id'], row['name'], json.dumps(row['category'], ensure_ascii=False),
+                                    row['source_url'], int(time.time())))
+        with connect(self.path) as db:
+            for observation, result in zip(observations, results):
+                if result['status'] != 'official_exact':
+                    continue
+                key, chain, *_ = observation
+                db.execute('INSERT OR REPLACE INTO observation_categories VALUES(?,?,?,?,?)',
+                           (key, chain, json.dumps(result['category'], ensure_ascii=False), 'official_id' if result.get('product_id') else 'official_exact', time.time_ns()))
+                db.execute("UPDATE observations SET status='resolved' WHERE key=?", (key,))
+        return results
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['serve', 'backup', 'export'])
     parser.add_argument('--data', type=pathlib.Path, default=pathlib.Path(__file__).parent/'data')
+    parser.add_argument('--lenta-store', type=int, help='Official Lenta store ID for live catalog lookup')
+    parser.add_argument('--auchan-merchant', type=int, help='Official Auchan merchant ID for live catalog lookup')
+    parser.add_argument('--magnit-store', type=int, help='Official Magnit store ID for scoped catalog lookup')
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     path = args.data/'catalog.sqlite3'
@@ -159,6 +271,6 @@ def main():
     else:
         from waitress import serve
         logging.basicConfig(filename=args.data/'service.log',level=logging.WARNING,format='%(asctime)s %(levelname)s %(message)s')
-        serve(Application(path),host='127.0.0.1',port=8765,threads=4,connection_limit=64,max_request_body_size=MAX_BODY,channel_timeout=20,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
+        serve(Application(path, args.lenta_store, args.auchan_merchant, args.magnit_store),host='127.0.0.1',port=8765,threads=4,connection_limit=64,max_request_body_size=MAX_BODY,channel_timeout=20,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
 
 if __name__ == '__main__':main()

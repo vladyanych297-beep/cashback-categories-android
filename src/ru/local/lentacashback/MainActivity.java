@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        CatalogDictionary.refreshAll(this, true, null);
         if (updates != null) updates.check();
     }
 

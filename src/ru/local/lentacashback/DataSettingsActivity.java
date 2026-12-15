@@ -44,7 +44,7 @@ public final class DataSettingsActivity extends Activity {
         root.addView(catalogSwitch);
         catalogStatus = AppUi.text(this, root, "", 14);
         AppUi.text(this, root, "Справочники сетей", 20);
-        AppUi.text(this, root, "Приложение загружает отдельный справочник и правила для каждой сети. Товарные группы «по названию» определяет приложение. Новые данные применяются к сохранённым покупкам при открытии отчёта. Загрузка работает и без отправки названий.", 15);
+        AppUi.text(this, root, "Справочники каждой сети обновляются автоматически при запуске приложения и в фоне при доступном интернете. После обновления чеков справочник проверяется снова. Фоновая проверка — примерно раз в шесть часов; время запуска определяет Android. Товарные группы «по названию» определяет приложение. Новые данные применяются к сохранённым покупкам при открытии отчёта. Загрузка работает и без отправки названий.", 15);
         dictionaryStatus = AppUi.text(this, root, "", 14);
         android.widget.Button retry = new android.widget.Button(this);
         retry.setText("Обновить справочники");
@@ -54,7 +54,7 @@ public final class DataSettingsActivity extends Activity {
         retry.setOnClickListener(v -> {
             retry.setEnabled(false);
             retry.setText("Обновляем справочники…");
-            CatalogDictionary.refreshAll(this, () -> {
+            CatalogDictionary.refreshAll(this, true, () -> {
                 if (isFinishing() || isDestroyed()) return;
                 retry.setEnabled(true);
                 retry.setText("Обновить справочники");

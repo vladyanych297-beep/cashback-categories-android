@@ -122,10 +122,21 @@ abstract class StoreActivity extends Activity {
         if(!"never".equals(journal.state()) && !journal.complete())historyComplete=false;
         makeUi();
         renderDashboard();
-        CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
-        CatalogDictionary.refresh(this, CatalogProduct.chainForStore(storeName()), null);
+        refreshCatalog();
     }
 
+    private void refreshCatalog() {
+        CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts, () -> {
+            if (!isFinishing() && !isDestroyed() && !showingBrowser && phase == Phase.IDLE) renderDashboard();
+        });
+    }
+    private JSONArray analysisReceipts() {
+        try (CatalogDictionary catalog = new CatalogDictionary(this)) {
+            return catalog.forAnalysis(CatalogProduct.chainForStore(storeName()), receipts);
+        } catch (Exception error) {
+            android.util.Log.w("CatalogDictionary", "Identity cache unavailable"); return receipts;
+        }
+    }
     private void makeUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -437,8 +448,7 @@ abstract class StoreActivity extends Activity {
         journal.categoriesChecked();
         prefs().edit().putBoolean("categories_read_only", categoriesReadOnly).putInt("categories_schema", categorySchemaVersion())
                 .putString("categories", categories.toString()).putString("month", categoryMonth).putInt("category_limit", categoryLimit).putString("categories_checked", categoriesChecked).apply();
-        CatalogReports.offer(this, CatalogProduct.chainForStore(storeName()), receipts);
-        CatalogDictionary.refresh(this, CatalogProduct.chainForStore(storeName()), null);
+        refreshCatalog();
         phase = Phase.IDLE;
         say("Готово: " + receipts.length() + " чеков, " + categories.length() + " категорий. "
                 + (!historyComplete && requireCompleteHistoryForRecommendations() ? "История неполна: недоступных чеков — " + failedReceipts + "." : categoriesReadOnly ? "Действующие категории обновлены. Новый выбор пока недоступен." : "Выбор требует вашего подтверждения."));
@@ -456,7 +466,7 @@ abstract class StoreActivity extends Activity {
         reviewedDate = LocalDate.now();
         reviewedSignature = CategoryConfirmation.signature(categories, categoryMonth, categoryLimit, reviewedDate);
         CategoryConfirmation.show(this, storeName(), categoryMonth,
-                RecommendationEngine.rankBetween(receipts, categories, analysisStartDate(), LocalDate.now(), categoryLimit), categoryLimit, requiredCategories(categoryLimit), names -> {
+                RecommendationEngine.rankBetween(analysisReceipts(), categories, analysisStartDate(), LocalDate.now(), categoryLimit), categoryLimit, requiredCategories(categoryLimit), names -> {
             confirmedNames = names;
             phase = Phase.VERIFY; attempts = 0;
             say("Проверяю период и условия перед сохранением выбора…");
@@ -551,7 +561,8 @@ abstract class StoreActivity extends Activity {
         if (!historyReady) addText("История загружена не полностью. Сумма относится только к проверенным сохранённым чекам. Обновите историю; рекомендации появятся после полной загрузки.", 15, true);
         boolean fresh = categoriesFresh();
         if (!fresh) addText("Категории требуют обновления для текущего месяца. Старые ставки не используются для рекомендаций.", 15, true);
-        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rankBetween(receipts, fresh && historyReady ? categories : new JSONArray(), analysisStartDate(), LocalDate.now(), categoryLimit);
+        JSONArray analyzed = analysisReceipts();
+        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rankBetween(analyzed, fresh && historyReady ? categories : new JSONArray(), analysisStartDate(), LocalDate.now(), categoryLimit);
         int shown = 0;
         double totalBenefit=0;boolean upperBound=false;
         for (RecommendationEngine.Recommendation r : ranked) {
@@ -561,7 +572,7 @@ abstract class StoreActivity extends Activity {
             totalBenefit+=r.contribution;upperBound|=r.upperBound;
             addText(shown + ". " + r.name + " — " + money(r.spend) + " ₽ за " + analysisPeriodLabel(), 17, true);
             addText("Ставка " + format(r.rate) + "% · вклад в набор " + (r.upperBound?"до ":"≈ ") + money(r.contribution) + " ₽ · позиций: " + r.items, 13, false);
-            RecommendationDetails.add(this,dashboardBody,r,ranked,receipts,categories,categoryLimit);
+            RecommendationDetails.add(this,dashboardBody,r,ranked,analyzed,categories,categoryLimit);
         }
         if(shown>0) {
             addText("Расчётная выгода набора на покупках за " + analysisPeriodLabel() + ": " + (upperBound?"до ":"≈ ") + money(totalBenefit) + " ₽. Один товар учитывается один раз.",16,true);

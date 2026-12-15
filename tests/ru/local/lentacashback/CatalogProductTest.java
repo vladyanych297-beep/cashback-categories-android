@@ -3,7 +3,7 @@ package ru.local.lentacashback;
 public final class CatalogProductTest {
     private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
     public static void main(String[] args) {
-        check(CatalogProduct.unknownName("magnit", "Молоко 3,2%").isEmpty(), "known Magnit merchandise");
+        check(!CatalogProduct.unknownName("magnit", "Молоко 3,2%").isEmpty(), "local type guess must not suppress official catalog lookup");
         check(CatalogProduct.unknownName("magnit", "Артикул неизвестной марки").equals("Артикул неизвестной марки"), "unknown Magnit merchandise");
         for (String chain : new String[]{"auchan", "lenta", "perekrestok", "pyaterochka"})
             check(!CatalogProduct.unknownName(chain, "Молоко 3,2%").isEmpty(), "retailer without merchandise dictionary: " + chain);

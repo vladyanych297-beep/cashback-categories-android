@@ -34,9 +34,13 @@ final class CatalogProduct {
         if (size < 2 || size > 300 || name.contains("@") || name.toLowerCase(Locale.ROOT).contains("http://")
                 || name.toLowerCase(Locale.ROOT).contains("https://") || name.matches(".*\\+\\d[\\d ()-]{8,}.*")
                 || name.equalsIgnoreCase("Товар без названия")) return "";
-        // Cashback eligibility is independent of the merchandise taxonomy.
-        if (chain.equals("magnit") && !MagnitProductCategories.category(name).equals("Категория товара не определена")) return "";
         return name;
+    }
+    static String productId(String chain, String value) {
+        return "auchan".equals(chain) && value != null && value.matches("[0-9]{1,80}") ? value : "";
+    }
+    static String key(String chain, String name, String productId) {
+        return key(chain, productId.isEmpty() ? name : name + "\u0000" + productId);
     }
     static String key(String chain, String name) {
         try {

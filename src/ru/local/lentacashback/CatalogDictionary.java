@@ -20,25 +20,75 @@ import org.json.JSONObject;
 
 final class CatalogDictionary extends SQLiteOpenHelper {
     static final int JOB_ID = 8122;
+    static final long UPDATE_INTERVAL_MS = 6 * 3600000L;
     static final String[] CHAINS = {"auchan", "lenta", "magnit", "perekrestok", "pyaterochka"};
     private static final java.util.concurrent.ExecutorService WORK = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     CatalogDictionary(Context context) {
-        super(context.getApplicationContext(), "catalog-dictionary.sqlite3", null, 2);
+        super(context.getApplicationContext(), "catalog-dictionary.sqlite3", null, 3);
         setWriteAheadLoggingEnabled(true);
     }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE products(chain TEXT NOT NULL,name_key TEXT NOT NULL,category TEXT NOT NULL,PRIMARY KEY(chain,name_key))");
         createRules(db);
-        db.execSQL("CREATE TABLE versions(chain TEXT PRIMARY KEY,revision TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,notice TEXT NOT NULL DEFAULT '')");
+        createIdentities(db);
+        db.execSQL("CREATE TABLE versions(chain TEXT PRIMARY KEY,revision TEXT NOT NULL DEFAULT '',checked INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,notice TEXT NOT NULL DEFAULT '',identity_revision INTEGER NOT NULL DEFAULT 0)");
         for (String chain : CHAINS) db.execSQL("INSERT INTO versions(chain) VALUES(?)", new Object[]{chain});
     }
     private static void createRules(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE rules(chain TEXT NOT NULL,prefix TEXT NOT NULL,category TEXT NOT NULL,PRIMARY KEY(chain,prefix))");
     }
+    private static void createIdentities(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE identities(chain TEXT NOT NULL,product_id TEXT NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,source_url TEXT NOT NULL,PRIMARY KEY(chain,product_id))");
+    }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion == 1 && newVersion == 2) { createRules(db); db.execSQL("UPDATE versions SET next_attempt=0,notice=''"); }
-        else throw new IllegalStateException("Unsupported catalog schema");
+        if (oldVersion < 1 || newVersion != 3) throw new IllegalStateException("Unsupported catalog schema");
+        if (oldVersion == 1) { createRules(db); db.execSQL("UPDATE versions SET next_attempt=0,notice=''"); }
+        if (oldVersion < 3) { createIdentities(db); db.execSQL("ALTER TABLE versions ADD COLUMN identity_revision INTEGER NOT NULL DEFAULT 0"); }
+    }
+    Map<String, String> identityNames(String chain) {
+        Map<String, String> names = new HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT product_id,name FROM identities WHERE chain=?", new String[]{chain})) {
+            while (c.moveToNext()) names.put(c.getString(0), c.getString(1));
+        }
+        return names;
+    }
+    JSONArray forAnalysis(String chain, JSONArray receipts) throws Exception {
+        Map<String, String> names = identityNames(chain);
+        JSONArray copy = new JSONArray(receipts.toString());
+        for (int r = 0; r < copy.length(); r++) {
+            JSONObject receipt = copy.optJSONObject(r);
+            JSONArray items = receipt == null ? null : receipt.optJSONArray("items");
+            if (items == null) continue;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i); if (item == null) continue;
+                item.remove("catalogName");
+                String name = names.get(CatalogProduct.productId(chain, item.optString("productId")));
+                if (name != null) item.put("catalogName", name);
+            }
+        }
+        return copy;
+    }
+    void saveIdentities(CatalogReports.Batch batch, JSONArray results) throws Exception {
+        java.util.List<ContentValues> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject result = results.getJSONObject(i);
+            String id = batch.products.getJSONObject(i).optString("product_id");
+            if (id.isEmpty() || !"official_exact".equals(result.optString("status"))) continue;
+            if (!id.equals(result.getString("product_id")) || !id.equals(CatalogProduct.productId(batch.chain, id)))
+                throw new java.io.IOException("Invalid product identity");
+            String name = result.getString("product_name");
+            ContentValues row = new ContentValues(); row.put("chain", batch.chain); row.put("product_id", id);
+            row.put("name", name); row.put("category", categoryPath(batch.chain, name, result));
+            row.put("source_url", result.getString("source_url")); rows.add(row);
+        }
+        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
+        try {
+            for (ContentValues row : rows) if (db.insertWithOnConflict("identities", null, row, SQLiteDatabase.CONFLICT_REPLACE) == -1)
+                throw new android.database.SQLException("Identity cache write failed");
+            if (!rows.isEmpty()) db.execSQL("UPDATE versions SET identity_revision=identity_revision+1 WHERE chain=?", new Object[]{batch.chain});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
     Map<String, String> rules(String chain) {
         Map<String, String> rows = new HashMap<>();
@@ -59,6 +109,11 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             return c.moveToFirst() ? c.getString(0) : "";
         }
     }
+    String analysisRevision(String chain) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT revision,identity_revision FROM versions WHERE chain=?", new String[]{chain})) {
+            return c.moveToFirst() ? c.getString(0) + ":" + c.getLong(1) : "";
+        }
+    }
     String status(String chain) {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT checked,notice,(SELECT COUNT(*) FROM products WHERE chain=?),(SELECT COUNT(*) FROM rules WHERE chain=?) FROM versions WHERE chain=?", new String[]{chain,chain,chain})) {
             if (!c.moveToFirst()) return "Справочник недоступен.";
@@ -68,8 +123,8 @@ final class CatalogDictionary extends SQLiteOpenHelper {
     private boolean reserve(String chain, boolean force) {
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
-            ContentValues row = new ContentValues(); row.put("next_attempt", System.currentTimeMillis() + 6 * 3600000L);
-            int changed = db.update("versions", row, "chain=? AND next_attempt<=?", new String[]{chain, Long.toString(System.currentTimeMillis() + (force ? 6 * 3600000L : 0))});
+            ContentValues row = new ContentValues(); row.put("next_attempt", System.currentTimeMillis() + UPDATE_INTERVAL_MS);
+            int changed = db.update("versions", row, "chain=? AND next_attempt<=?", new String[]{chain, Long.toString(System.currentTimeMillis() + (force ? UPDATE_INTERVAL_MS : 0))});
             db.setTransactionSuccessful(); return changed == 1;
         } finally { db.endTransaction(); }
     }
@@ -92,21 +147,8 @@ final class CatalogDictionary extends SQLiteOpenHelper {
         for (int i = 0; i < entries.length(); i++) {
             JSONObject row = entries.getJSONObject(i);
             String name = row.getString("name");
-            if (name.length() < 2 || name.length() > 300 || CatalogMerchandise.key(name).isEmpty() || hasControls(name)) throw new java.io.IOException("Invalid name");
-            JSONArray path = row.getJSONArray("category");
-            if (path.length() < 1 || path.length() > 12) throw new java.io.IOException("Invalid category");
-            StringBuilder category = new StringBuilder();
-            for (int j = 0; j < path.length(); j++) {
-                String part = path.getString(j);
-                if (part.trim().isEmpty() || part.length() > 160 || hasControls(part)) throw new java.io.IOException("Invalid category");
-                if (j > 0) category.append(" › "); category.append(part);
-            }
-            URL source = new URL(row.getString("source_url"));
-            String[] hosts = {"www.auchan.ru", "lenta.com", "magnit.ru", "www.perekrestok.ru", "5ka.ru"};
-            int index = java.util.Arrays.asList(CHAINS).indexOf(chain);
-            if (!"https".equals(source.getProtocol()) || !hosts[index].equals(source.getHost()) || source.getUserInfo() != null
-                    || (source.getPort() != -1 && source.getPort() != 443)) throw new java.io.IOException("Invalid source");
-            if (parsed.put(CatalogMerchandise.key(name), category.toString()) != null) throw new java.io.IOException("Duplicate name");
+            String category = categoryPath(chain, name, row);
+            if (parsed.put(CatalogMerchandise.key(name), category) != null) throw new java.io.IOException("Duplicate name");
         }
         JSONArray definitions = value.optJSONArray("rules");
         Map<String, String> parsedRules = new HashMap<>();
@@ -145,6 +187,23 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             db.update("versions", version, "chain=?", new String[]{chain}); db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
+    private static String categoryPath(String chain, String name, JSONObject row) throws Exception {
+        if (name.length() < 2 || name.length() > 300 || CatalogMerchandise.key(name).isEmpty() || hasControls(name)) throw new java.io.IOException("Invalid name");
+        JSONArray path = row.getJSONArray("category");
+        if (path.length() < 1 || path.length() > 12) throw new java.io.IOException("Invalid category");
+        StringBuilder category = new StringBuilder();
+        for (int j = 0; j < path.length(); j++) {
+            String part = path.getString(j);
+            if (part.trim().isEmpty() || part.length() > 160 || hasControls(part)) throw new java.io.IOException("Invalid category");
+            if (j > 0) category.append(" › "); category.append(part);
+        }
+        URL source = new URL(row.getString("source_url"));
+        String[] hosts = {"www.auchan.ru", "lenta.com", "magnit.ru", "www.perekrestok.ru", "5ka.ru"};
+        int index = java.util.Arrays.asList(CHAINS).indexOf(chain);
+        if (!"https".equals(source.getProtocol()) || !hosts[index].equals(source.getHost()) || source.getUserInfo() != null
+                || (source.getPort() != -1 && source.getPort() != 443)) throw new java.io.IOException("Invalid source");
+        return category.toString();
+    }
     private static boolean hasControls(String text) {
         for (int i = 0; i < text.length(); i++) if (Character.isISOControl(text.charAt(i))) return true;
         return false;
@@ -179,13 +238,13 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             notice(chain, "Не удалось обновить справочник. Используем сохранённые данные; повторим автоматически."); return false;
         } finally { if (c != null) c.disconnect(); if (task != null) task.connection = null; }
     }
-    static void refreshAll(Context context, Runnable finished) {
+    static void refreshAll(Context context, boolean force, Runnable finished) {
         Context app = context.getApplicationContext();
         WORK.execute(() -> {
             try (CatalogDictionary catalog = new CatalogDictionary(app)) {
-                for (String chain : CHAINS) catalog.download(chain, true, null);
+                for (String chain : CHAINS) catalog.download(chain, force, null);
             } catch (RuntimeException error) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
-            finally { new android.os.Handler(android.os.Looper.getMainLooper()).post(finished); }
+            finally { if (finished != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(finished); }
         });
     }
     static void refresh(Context context, String chain, Runnable finished) {
@@ -199,7 +258,10 @@ final class CatalogDictionary extends SQLiteOpenHelper {
     }
     static void schedule(Context context) {
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
-        if (scheduler.getPendingJob(JOB_ID) == null) scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, CatalogDictionaryJob.class))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(24 * 3600000L).build());
+        JobInfo pending = scheduler.getPendingJob(JOB_ID);
+        if (pending == null || pending.getIntervalMillis() != UPDATE_INTERVAL_MS || pending.getInitialBackoffMillis() != 60000L)
+            scheduler.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(context, CatalogDictionaryJob.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(UPDATE_INTERVAL_MS)
+                    .setBackoffCriteria(60000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
     }
 }

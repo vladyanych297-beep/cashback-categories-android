@@ -56,14 +56,27 @@ final class PurchaseStatisticsView {
         parent.addView(panel);
         render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
         String before;
-        try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.revision(chain); }
+        try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.analysisRevision(chain); }
         catch (RuntimeException unavailable) { before = ""; }
-        final String original = before;
-        CatalogDictionary.refresh(activity, chain, () -> {
+        final String[] revision = {before};
+        Runnable update = () -> {
             if (activity.isFinishing() || !panel.isAttachedToWindow()) return;
             try (CatalogDictionary catalog = new CatalogDictionary(activity)) {
-                if (!original.equals(catalog.revision(chain))) render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+                String latest = catalog.analysisRevision(chain);
+                if (!revision[0].equals(latest)) {
+                    render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+                    revision[0] = latest;
+                }
             } catch (RuntimeException unavailable) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+        };
+        CatalogDictionary.refresh(activity, chain, update);
+        panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private final Runnable watch = new Runnable() {
+                @Override public void run() { update.run(); panel.postDelayed(this, 3000); }
+            };
+            { if (panel.isAttachedToWindow()) panel.post(watch); }
+            @Override public void onViewAttachedToWindow(View view) { panel.post(watch); }
+            @Override public void onViewDetachedFromWindow(View view) { panel.removeCallbacks(watch); }
         });
     }
 
@@ -98,15 +111,18 @@ final class PurchaseStatisticsView {
             render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
         }, false);
 
+        JSONArray analyzed = receipts;
+        try (CatalogDictionary catalog = new CatalogDictionary(activity)) { analyzed = catalog.forAnalysis(chain, receipts); }
+        catch (Exception unavailable) { text(activity, panel, "Не удалось прочитать уточнённые названия. Показаны сохранённые названия чеков.", 13, false); }
         List<PurchaseTotals.Receipt> parsed = new ArrayList<>();
-        for (int r = 0; r < receipts.length(); r++) {
-            JSONObject receipt = receipts.optJSONObject(r);
+        for (int r = 0; r < analyzed.length(); r++) {
+            JSONObject receipt = analyzed.optJSONObject(r);
             if (receipt == null) continue;
             List<PurchaseTotals.Item> items = new ArrayList<>();
             JSONArray rows = receipt.optJSONArray("items");
             if (rows != null) for (int i = 0; i < rows.length(); i++) {
                 JSONObject item = rows.optJSONObject(i);
-                if (item != null) items.add(new PurchaseTotals.Item(item.optString("name"), item.optDouble("paid", 0)));
+                if (item != null) items.add(new PurchaseTotals.Item(item.optString("catalogName", item.optString("name")), item.optDouble("paid", 0)));
             }
             String id = receipt.optString("url");
             try {

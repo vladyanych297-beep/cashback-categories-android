@@ -16,9 +16,9 @@ import org.json.JSONObject;
 
 final class CatalogReports extends SQLiteOpenHelper {
     static final int JOB_ID = 8121;
-    static final int CONSENT_VERSION = 3;
-    static final String ENDPOINT = "https://94.180.57.229/v1/unknown-products";
-    static final String EXPLANATION = "Помогите распознавать товары Ашана, Ленты, Магнита, Перекрёстка и Пятёрочки. После согласия приложение автоматически отправляет разработчику по HTTPS код сети и названия товаров с неизвестной товарной категорией. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nУ каждой сети отдельный справочник. Точное совпадение проверяется по доступным данным каталога. При наличии подходящего правила название автоматически относится к товарной группе этой сети; такие группы отмечены «по названию». Новые правила загружаются обратно и применяются к сохранённым покупкам.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить в разделе «Данные и конфиденциальность»; очередь будет удалена. Уже переданные названия останутся на сервере без привязки к вашему аккаунту.";
+    static final int CONSENT_VERSION = 4;
+    static final String ENDPOINT = "https://94.180.57.229/v1/recognize-products";
+    static final String EXPLANATION = "После согласия приложение отправляет разработчику по HTTPS код сети, названия товаров и доступные артикулы магазина, для которых нет точного совпадения в справочнике. Сервер проверяет свой справочник и выполняет поиск в доступных официальных каталогах соответствующего магазина. Названия товаров и артикулы передаются также этому магазину. Суммы, даты, номера чеков, телефон и данные входа не передаются.\n\nСправочники Ашана, Ленты, Магнита, Перекрёстка и Пятёрочки хранятся отдельно. Найденные категории загружаются в приложение во время обработки покупок. Если точного совпадения нет или каталог недоступен, сохраняются исходные покупки и прежний результат. Товарная категория сама по себе не подтверждает участие товара в акции кэшбэка.\n\nБез интернета названия хранятся в зашифрованной очереди. Отправку можно отключить в разделе «Данные и конфиденциальность»; очередь будет удалена. Уже переданные названия останутся на сервере без привязки к вашему аккаунту.";
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     final Context context;
     private final SecurePreferences codec;
@@ -60,8 +60,8 @@ final class CatalogReports extends SQLiteOpenHelper {
     }
     void enqueue(String chain, JSONArray receipts) throws Exception {
         if (!CatalogProduct.chain(chain)) throw new IllegalArgumentException("Unknown retailer");
-        Map<String, String> known, rules;
-        try (CatalogDictionary catalog = new CatalogDictionary(context)) { known = catalog.products(chain); rules = catalog.rules(chain); }
+        Map<String, String> known, identities;
+        try (CatalogDictionary catalog = new CatalogDictionary(context)) { known = catalog.products(chain); identities = catalog.identityNames(chain); }
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
             if (!enabled()) { db.setTransactionSuccessful(); return; }
@@ -75,14 +75,17 @@ final class CatalogReports extends SQLiteOpenHelper {
                 for (int p = 0; p < items.length(); p++) {
                     JSONObject item = items.optJSONObject(p); if (item == null || !(item.opt("name") instanceof String)) continue;
                     String name = CatalogProduct.unknownName(chain, item.optString("name"));
-                    if (name.isEmpty() || !CatalogMerchandise.category(chain, name, known, rules).equals("Категория товара не определена")) continue;
-                    String key = CatalogProduct.key(chain, name);
-                    try (Cursor exists = db.rawQuery("SELECT 1 FROM queue WHERE key=?", new String[]{key})) { if (exists.moveToFirst()) continue; }
+                    String id = CatalogProduct.productId(chain, item.optString("productId"));
+                    if (name.isEmpty() || (id.isEmpty() ? known.containsKey(CatalogMerchandise.key(name)) : identities.containsKey(id))) continue;
+                    String key = CatalogProduct.key(chain, name, id);
+                    try (Cursor exists = db.rawQuery("SELECT sent FROM queue WHERE key=?", new String[]{key})) { if (exists.moveToFirst() && exists.getInt(0) == 0) continue; }
                     if (pending >= 10000) { notice("Очередь заполнена. Остальные названия проверим при следующем обновлении истории."); break; }
                     ContentValues row = new ContentValues(); row.put("key", key); row.put("chain", chain);
-                    row.put("payload", codec.seal(key, new JSONObject().put("name", name).toString()));
-                    row.put("created", System.currentTimeMillis());
-                    if (db.insertOrThrow("queue", null, row) != -1) pending++;
+                    JSONObject product = new JSONObject().put("name", name);
+                    if (!id.isEmpty()) product.put("product_id", id);
+                    row.put("payload", codec.seal(key, product.toString()));
+                    row.put("created", System.currentTimeMillis()); row.put("sent", 0);
+                    if (db.insertWithOnConflict("queue", null, row, SQLiteDatabase.CONFLICT_REPLACE) != -1) pending++;
                 }
             }
             db.setTransactionSuccessful();
@@ -98,7 +101,7 @@ final class CatalogReports extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT chain FROM queue WHERE sent=0 ORDER BY created,key LIMIT 1", null)) {
             if (!c.moveToFirst()) return batch; batch.chain = c.getString(0);
         }
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT key,payload FROM queue WHERE sent=0 AND chain=? ORDER BY created,key LIMIT 50", new String[]{batch.chain})) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT key,payload FROM queue WHERE sent=0 AND chain=? ORDER BY created,key LIMIT 10", new String[]{batch.chain})) {
             while (c.moveToNext()) { batch.keys.add(c.getString(0)); batch.products.put(new JSONObject((String) codec.unseal(c.getString(0), c.getString(1)))); }
         }
         return batch;
@@ -109,6 +112,21 @@ final class CatalogReports extends SQLiteOpenHelper {
             ContentValues row = new ContentValues(); row.putNull("payload"); row.put("sent", 1);
             for (String key : batch.keys) db.update("queue", row, "key=?", new String[]{key});
             db.execSQL("UPDATE settings SET last_sent=?,notice='' WHERE id=1", new Object[]{System.currentTimeMillis()});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+    void acknowledge(Batch batch, JSONArray results) throws Exception {
+        Batch completed = new Batch();
+        SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
+        try {
+            for (int i = 0; i < results.length(); i++) {
+                String key = batch.keys.get(i);
+                if ("lookup_deferred".equals(results.getJSONObject(i).getString("status"))) {
+                    ContentValues later = new ContentValues(); later.put("created", System.currentTimeMillis());
+                    db.update("queue", later, "key=? AND sent=0", new String[]{key});
+                } else completed.keys.add(key);
+            }
+            acknowledge(completed);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
@@ -123,11 +141,22 @@ final class CatalogReports extends SQLiteOpenHelper {
             if (result != JobScheduler.RESULT_SUCCESS) notice("Android отложил отправку. Повторим при следующем открытии магазина.");
         }
     }
-    static void offer(Context context, String chain, JSONArray receipts) {
+    static void offer(Context context, String chain, JSONArray receipts) { offer(context, chain, receipts, null); }
+    static void offer(Context context, String chain, JSONArray receipts, Runnable finished) {
         Context app = context.getApplicationContext();
         WORK.execute(() -> {
-            try (CatalogReports reports = new CatalogReports(app)) { reports.enqueue(chain, receipts); reports.schedule(); }
-            catch (Exception error) { recordFailure(app); }
+            try {
+                try (CatalogDictionary catalog = new CatalogDictionary(app)) { catalog.download(chain, true, null); }
+                catch (RuntimeException error) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+                try (CatalogReports reports = new CatalogReports(app)) {
+                    reports.enqueue(chain, receipts);
+                    try { CatalogRecognition.drain(reports, new CatalogRecognition.Task(), 10); }
+                    finally { reports.schedule(); }
+                }
+                catch (Exception error) { recordFailure(app); }
+            } finally {
+                if (finished != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(finished);
+            }
         });
     }
     static void recordFailure(Context context) {
@@ -146,7 +175,9 @@ final class CatalogReports extends SQLiteOpenHelper {
                     try { reports.enqueue(store[0], new JSONArray(SecurePreferences.open(app, store[1]).getString(store[2], "[]"))); }
                     catch (Exception error) { reports.notice("Часть истории недоступна для отправки. Обновите соответствующий магазин."); }
                 }
-                reports.schedule();
+                try { CatalogRecognition.drain(reports, new CatalogRecognition.Task(), 10); }
+                catch (Exception error) { reports.notice("Не удалось завершить поиск. Покупки сохранены; повторим автоматически."); }
+                finally { reports.schedule(); }
             } catch (RuntimeException error) { recordFailure(app); }
         });
     }
