@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private static final int REMINDER_PERMISSION = 510;
     private static final Uri PROJECT_COMMUNITY = Uri.parse("https://vk.ru/club244043208");
     private android.widget.Switch reminderSwitch;
+    private RuStoreUpdates updates;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -58,6 +59,23 @@ public final class MainActivity extends Activity {
         addText(root, "© 2026 ESI.Company", 12, Color.rgb(100, 105, 115));
         CatalogReports.promptOnce(this);
         CatalogDictionary.schedule(this);
+        if (!BuildEdition.TEST) {
+            LinearLayout updatePanel = new LinearLayout(this);
+            updatePanel.setOrientation(LinearLayout.VERTICAL);
+            updatePanel.setVisibility(android.view.View.GONE);
+            root.addView(updatePanel, 2);
+            updates = new RuStoreUpdates(this, updatePanel);
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (updates != null) updates.check();
+    }
+
+    @Override protected void onDestroy() {
+        if (updates != null) updates.close();
+        super.onDestroy();
     }
 
     private void showProjectSupport() {

@@ -1,4 +1,4 @@
-param([switch]$Release, [switch]$TestBuild)
+param([switch]$Release, [switch]$TestBuild, [string]$Gradle = 'gradle')
 
 $ErrorActionPreference = 'Stop'
 
@@ -9,8 +9,6 @@ $androidJar = Join-Path $sdkDir 'platforms\android-36\android.jar'
 $buildName = if ($TestBuild) { 'build-test' } else { 'build' }
 $buildDir = Join-Path $projectDir $buildName
 $releaseSigning = $Release -or $TestBuild
-$classesDir = Join-Path $buildDir 'classes'
-$dexDir = Join-Path $buildDir 'dex'
 $signingDir = Join-Path $env:USERPROFILE '.android'
 $debugKeyStore = Join-Path $signingDir 'debug.keystore'
 $releaseKeyStore = Join-Path $signingDir 'esi-lenta-release.p12'
@@ -20,11 +18,13 @@ $manifestText = [System.IO.File]::ReadAllText((Join-Path $projectDir 'AndroidMan
 $versionMatch = [regex]::Match($manifestText, 'android:versionName="([^"]+)"')
 if (-not $versionMatch.Success) { throw 'Missing Android versionName in manifest' }
 $versionName = $versionMatch.Groups[1].Value
+$versionCode = [regex]::Match($manifestText, 'android:versionCode="([0-9]+)"').Groups[1].Value
+if (-not $versionCode) { throw 'Missing Android versionCode in manifest' }
 $revision = (& git -C $projectDir rev-parse --short HEAD 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $revision) { $revision = 'local' }
 $buildId = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') + '-' + $revision.Trim()
 
-foreach ($required in @($androidJar, (Join-Path $toolsDir 'aapt2.exe'), (Join-Path $toolsDir 'd8.bat'))) {
+foreach ($required in @($androidJar, (Join-Path $toolsDir 'apksigner.bat'))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing build dependency: $required" }
 }
 if ($releaseSigning) {
@@ -43,7 +43,7 @@ if (Test-Path -LiteralPath $buildDir) {
     }
     Remove-Item -LiteralPath $resolvedBuild -Recurse -Force
 }
-New-Item -ItemType Directory -Path $classesDir, $dexDir -Force | Out-Null
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 
 $manifestPath = Join-Path $buildDir 'AndroidManifest.xml'
 $title = 'Кэшбэк - умный выбор'
@@ -59,8 +59,11 @@ if ($TestBuild) {
     $edition = 'Тестовая версия · отдельные данные и входы'
     $isTest = 'true'
 }
+$manifestText = $manifestText -replace ' package="ru\.esi\.cashback\.(free|test)"', ''
+$manifestText = $manifestText -replace '(?m)^\s*<uses-sdk [^>]+/>\r?\n', ''
 [IO.File]::WriteAllText($manifestPath, $manifestText, [Text.UTF8Encoding]::new($false))
-$editionSource = Join-Path $buildDir 'BuildEdition.java'
+New-Item -ItemType Directory -Path (Join-Path $buildDir 'edition') -Force | Out-Null
+$editionSource = Join-Path $buildDir 'edition/BuildEdition.java'
 [IO.File]::WriteAllText($editionSource, @"
 package ru.local.lentacashback;
 final class BuildEdition {
@@ -72,41 +75,13 @@ final class BuildEdition {
 }
 "@, [Text.UTF8Encoding]::new($false))
 
-$sources = @(Get-ChildItem -LiteralPath (Join-Path $projectDir 'src') -Recurse -Filter '*.java' | ForEach-Object FullName)
-$sources += $editionSource
-& javac -encoding UTF-8 --release 8 -classpath $androidJar -d $classesDir $sources
-if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
-
-Push-Location $projectDir
-try { & (Join-Path $toolsDir 'aapt2.exe') compile --dir res -o (Join-Path $buildName 'resources.zip') }
-finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { throw 'aapt2 resource compilation failed' }
-
-$resourceArgs = @('-R', (Join-Path $buildDir 'resources.zip'))
-if ($TestBuild) {
-    Push-Location $projectDir
-    try { & (Join-Path $toolsDir 'aapt2.exe') compile --dir 'variants\test\res' -o (Join-Path $buildName 'test-resources.zip') }
-    finally { Pop-Location }
-    if ($LASTEXITCODE -ne 0) { throw 'Test resource compilation failed' }
-    $resourceArgs += @('-R', (Join-Path $buildDir 'test-resources.zip'))
-}
-& (Join-Path $toolsDir 'aapt2.exe') link --auto-add-overlay --manifest $manifestPath -I $androidJar @resourceArgs -o (Join-Path $buildDir 'unsigned.apk')
-if ($LASTEXITCODE -ne 0) { throw 'aapt2 failed' }
-
-$classFiles = @(Get-ChildItem -LiteralPath $classesDir -Recurse -Filter '*.class' | ForEach-Object FullName)
-$d8Args = @('--min-api', '26', '--lib', $androidJar, '--output', $dexDir)
-if ($releaseSigning) { $d8Args = @('--release') + $d8Args }
-& (Join-Path $toolsDir 'd8.bat') @d8Args $classFiles
-if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
-
-Push-Location $dexDir
-try { & jar uf (Join-Path $buildDir 'unsigned.apk') 'classes.dex' }
-finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { throw 'Adding classes.dex failed' }
-
-& (Join-Path $toolsDir 'zipalign.exe') -f 4 (Join-Path $buildDir 'unsigned.apk') (Join-Path $buildDir 'aligned.apk')
-if ($LASTEXITCODE -ne 0) { throw 'zipalign failed' }
-
+$applicationId = if ($TestBuild) { 'ru.esi.cashback.test' } else { 'ru.esi.cashback.free' }
+$env:ANDROID_HOME = $sdkDir
+& $Gradle -p $projectDir --console=plain assembleRelease "-PcashbackBuildDir=$buildDir" `
+    "-PcashbackPackage=$applicationId" "-PcashbackTest=$isTest" `
+    "-PcashbackVersionCode=$versionCode" "-PcashbackVersionName=$versionName$(if ($TestBuild) { '-test' })"
+if ($LASTEXITCODE -ne 0) { throw 'Gradle APK build failed' }
+$unsignedApk = Join-Path $buildDir 'gradle\outputs\apk\release\cashback-release-unsigned.apk'
 if ($releaseSigning) {
     $distDir = Join-Path $env:USERPROFILE $(if ($TestBuild) { 'Yandex.Disk\Distrib\Cashback-Test' } else { 'Yandex.Disk\Distrib\RuStore' })
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
@@ -116,14 +91,14 @@ if ($releaseSigning) {
         $env:LENTA_RELEASE_SIGNING_PASSWORD = [System.IO.File]::ReadAllText($releasePasswordFile, [System.Text.Encoding]::UTF8).Trim()
         & (Join-Path $toolsDir 'apksigner.bat') sign `
             --ks $releaseKeyStore --ks-type PKCS12 --ks-key-alias $releaseAlias --ks-pass 'env:LENTA_RELEASE_SIGNING_PASSWORD' --key-pass 'env:LENTA_RELEASE_SIGNING_PASSWORD' `
-            --out $outputApk (Join-Path $buildDir 'aligned.apk')
+            --out $outputApk $unsignedApk
         if ($LASTEXITCODE -ne 0) { throw 'Release APK signing failed' }
     } finally {
         [System.Environment]::SetEnvironmentVariable('LENTA_RELEASE_SIGNING_PASSWORD', $null, 'Process')
     }
 } else {
     $outputApk = Join-Path $buildDir 'lenta-cashback-debug.apk'
-    & (Join-Path $toolsDir 'apksigner.bat') sign --ks $debugKeyStore --ks-pass 'pass:android' --key-pass 'pass:android' --out $outputApk (Join-Path $buildDir 'aligned.apk')
+    & (Join-Path $toolsDir 'apksigner.bat') sign --ks $debugKeyStore --ks-pass 'pass:android' --key-pass 'pass:android' --out $outputApk $unsignedApk
     if ($LASTEXITCODE -ne 0) { throw 'Debug APK signing failed' }
 }
 & (Join-Path $toolsDir 'apksigner.bat') verify $outputApk

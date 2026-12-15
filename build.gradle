@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application' version '9.2.1'
+}
+
+def generated = file(providers.gradleProperty('cashbackBuildDir').getOrElse('build'))
+layout.buildDirectory.set(new File(generated, 'gradle'))
+
+android {
+    namespace = 'ru.local.lentacashback'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = providers.gradleProperty('cashbackPackage').getOrElse('ru.esi.cashback.free')
+        versionCode = providers.gradleProperty('cashbackVersionCode').get().toInteger()
+        versionName = providers.gradleProperty('cashbackVersionName').get()
+        minSdk = 26
+        targetSdk = 35
+    }
+    sourceSets {
+        main {
+            manifest.srcFile new File(generated, 'AndroidManifest.xml')
+            java.srcDirs = ['src', new File(generated, 'edition')]
+            res.srcDirs = ['res']
+        }
+        release {
+            if (providers.gradleProperty('cashbackTest').getOrElse('false') == 'true') {
+                res.srcDirs = ['variants/test/res']
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    implementation 'ru.rustore.sdk:appupdate:10.6.0'
+}
