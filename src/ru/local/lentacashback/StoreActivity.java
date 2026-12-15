@@ -185,7 +185,7 @@ abstract class StoreActivity extends Activity {
                         // Let the page hydrate; the login gate and parsers verify the actual result.
                         unauthorizedPolls=1;evaluationId++;evaluating=false;showBrowser();
                         say("Проверяю вход после ответа сайта…");scheduleTick(1200);
-                    } else {journal.interrupt("Сайт требует повторный вход.");say("Войдите в личный кабинет, затем нажмите «Обновить».");showBrowser();}
+                    }
                     return;
                 }
                 if(request.isForMainFrame() && response.getStatusCode()>=400){
