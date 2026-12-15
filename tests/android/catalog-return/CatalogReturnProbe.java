@@ -34,6 +34,10 @@ public final class CatalogReturnProbe extends Activity {
      }:null);
      check(!d.download("magnit",true,null),"network failure reported");
      check(before.equals(d.revision("magnit"))&&count==d.rules("magnit").size(),"cache on failure");
+     try(android.database.Cursor c=d.getReadableDatabase().rawQuery("SELECT next_attempt FROM versions WHERE chain='magnit'",null)) {
+      c.moveToFirst();long retry=c.getLong(0)-System.currentTimeMillis();
+      check(retry>0 && retry<=60000,"failed download retries within one minute");
+     }
      done("CATALOG_SIMULATED_NETWORK_FAILURE_CACHE_PASS");return;
     }
     if("read".equals(phase)){

@@ -75,6 +75,7 @@ final class CatalogDictionary extends SQLiteOpenHelper {
     }
     private void notice(String chain, String text) {
         ContentValues row = new ContentValues(); row.put("notice", text);
+        row.put("next_attempt", System.currentTimeMillis() + 60000L);
         getWritableDatabase().update("versions", row, "chain=?", new String[]{chain});
     }
     private void checked(String chain) {
@@ -174,8 +175,18 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             if (task != null && task.cancelled) return false;
             replace(chain, new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8))); return true;
         } catch (Exception error) {
+            android.util.Log.w("CatalogDictionary", "Download failed: " + chain + " " + error.getClass().getSimpleName());
             notice(chain, "Не удалось обновить справочник. Используем сохранённые данные; повторим автоматически."); return false;
         } finally { if (c != null) c.disconnect(); if (task != null) task.connection = null; }
+    }
+    static void refreshAll(Context context, Runnable finished) {
+        Context app = context.getApplicationContext();
+        WORK.execute(() -> {
+            try (CatalogDictionary catalog = new CatalogDictionary(app)) {
+                for (String chain : CHAINS) catalog.download(chain, true, null);
+            } catch (RuntimeException error) { android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
+            finally { new android.os.Handler(android.os.Looper.getMainLooper()).post(finished); }
+        });
     }
     static void refresh(Context context, String chain, Runnable finished) {
         if (!CatalogProduct.chain(chain)) throw new IllegalArgumentException("Unknown retailer");

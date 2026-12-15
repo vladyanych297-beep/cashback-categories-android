@@ -46,6 +46,21 @@ public final class DataSettingsActivity extends Activity {
         AppUi.text(this, root, "Справочники сетей", 20);
         AppUi.text(this, root, "Приложение загружает отдельный справочник и правила для каждой сети. Товарные группы «по названию» определяет приложение. Новые данные применяются к сохранённым покупкам при открытии отчёта. Загрузка работает и без отправки названий.", 15);
         dictionaryStatus = AppUi.text(this, root, "", 14);
+        android.widget.Button retry = new android.widget.Button(this);
+        retry.setText("Обновить справочники");
+        retry.setAllCaps(false);
+        retry.setTextSize(15);
+        root.addView(retry, new LinearLayout.LayoutParams(-1, -2));
+        retry.setOnClickListener(v -> {
+            retry.setEnabled(false);
+            retry.setText("Обновляем справочники…");
+            CatalogDictionary.refreshAll(this, () -> {
+                if (isFinishing() || isDestroyed()) return;
+                retry.setEnabled(true);
+                retry.setText("Обновить справочники");
+                updateCatalogSetting();
+            });
+        });
         updateCatalogSetting();
         catalogSwitch.setOnClickListener(v -> {
             if (catalogSwitch.isChecked()) { catalogSwitch.setChecked(false); CatalogReports.ask(this, this::updateCatalogSetting); }

@@ -313,7 +313,6 @@ public final class LentaActivity extends Activity {
         evaluating = true;
         if (phase == Phase.AUTH) evalJson("window.__esiInspectOnly=true;" + categoriesScript(), data -> {
             if (data.optBoolean("ready")){unauthorizedPolls=0;beginSync();}
-            else if (attempts >= 8) openLoginPage(false);
             else scheduleTick(900);
         });
         else if (phase == Phase.HISTORY) evalJson(HISTORY_JS, new Result() {
