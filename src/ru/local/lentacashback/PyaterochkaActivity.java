@@ -76,7 +76,7 @@ public class PyaterochkaActivity extends StoreActivity {
         return withCategoryStore(rawScript("pyaterochka_apply").trim().replace("__NAMES__", namesJson), false);
     }
     @Override protected String openReceiptScript(int index) {
-        return "(function(){var a=Array.from(document.querySelectorAll('button')).filter(function(b){return b.innerText.trim().indexOf('" + receiptPrefix() + "')===0});if(a[" + index + "])a[" + index + "].click()})()";
+        return storeScripts(rawScript("pyaterochka_open_receipt")).replace("__INDEX__", String.valueOf(index));
     }
     @Override protected String loadMoreScript() {
         return "(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){return x.innerText.trim()==='Показать ещё'});if(b)b.click()})()";

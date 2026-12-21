@@ -1,12 +1,25 @@
 (function () {
     var url=new URL(location.href),id=url.searchParams.get('popup_id');
-    if(url.searchParams.get('popup')!=='receiptsAndPointsDetailsPopup'||!id)return JSON.stringify({ready:false});
+    var popup=url.searchParams.get('popup');
+    var inlineReceipt=!popup&&!id&&url.pathname==='/lk/history'
+        && typeof window!=='undefined'&&window.__cashbackX5Receipt;
+    if(!(popup==='receiptsAndPointsDetailsPopup'&&id)&&!inlineReceipt)return JSON.stringify({ready:false});
     var first=document.querySelector('h3.line-clamp-2'),panel=first;
     var datePattern=/(\d{1,2})\s+(ЯНВ|ФЕВ|МАР|АПР|МАЙ|ИЮН|ИЮЛ|АВГ|СЕНТ|ОКТ|НОЯ|ДЕК)[^\n]*/;
     for(;panel&&panel.tagName!=='BODY';panel=panel.parentElement)if(datePattern.test(panel.innerText)&&panel.innerText.indexOf('Итого')>=0)break;
     if(!panel||panel.tagName==='BODY')return JSON.stringify({ready:false});
     var text=panel.innerText,dm=text.match(datePattern),months={ЯНВ:1,ФЕВ:2,МАР:3,АПР:4,МАЙ:5,ИЮН:6,ИЮЛ:7,АВГ:8,СЕНТ:9,ОКТ:10,НОЯ:11,ДЕК:12};
     var date=dm?'__HISTORY_YEAR__'+'-'+String(months[dm[2]]).padStart(2,'0')+'-'+String(Number(dm[1])).padStart(2,'0'):'';
+    if(inlineReceipt){
+        // Some X5 receipts open without changing the URL. Match the visible receipt to the clicked card.
+        var timestamp=/\b(\d{1,2})\s+(ЯНВ|ФЕВ|МАР|АПР|МАЙ|ИЮН|ИЮЛ|АВГ|СЕНТ|ОКТ|НОЯ|ДЕК)[А-ЯЁ]*\s*,?\s*(\d{1,2}:\d{2})/i;
+        var expected=inlineReceipt.text.match(timestamp),actual=dm&&dm[0].match(timestamp);
+        if(!expected||!actual||Number(expected[1])!==Number(actual[1])
+                ||expected[2].toUpperCase()!==actual[2].toUpperCase()||expected[3]!==actual[3]){
+            return JSON.stringify({ready:false});
+        }
+        id='inline:'+date+':'+encodeURIComponent(inlineReceipt.text)+':'+inlineReceipt.occurrence;
+    }
     // Reject a stale modal while the next receipt is opening.
     if(/^\d{6}/.test(id)&&id.slice(0,6)!==date.slice(2).replace(/-/g,''))return JSON.stringify({ready:false});
     function cents(value){
