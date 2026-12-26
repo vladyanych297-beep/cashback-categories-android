@@ -1,6 +1,7 @@
 """Product observations and official catalog snapshots, isolated by retailer."""
 import catalog
 import live_lookup
+import daily_stats
 import argparse
 from contextlib import contextmanager
 import csv
@@ -33,6 +34,7 @@ def initialize(path):
     with connect(path) as db:
         db.execute('PRAGMA journal_mode=WAL')
         catalog.initialize(db)
+        daily_stats.initialize(db)
         db.execute('''CREATE TABLE IF NOT EXISTS observations (
           key TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL,
           product_id TEXT NOT NULL, barcode TEXT NOT NULL,
@@ -142,11 +144,13 @@ class Application:
                 before = db.total_changes
                 db.executemany('INSERT OR IGNORE INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)', rows)
                 inserted = db.total_changes - before
+                bucket = daily_stats.accept(db, env, rows[0][1], len(rows), inserted)
             result = {'accepted': len(rows), 'inserted': inserted}
             if env['PATH_INFO'] == '/v1/recognize-products':
                 result['chain'] = rows[0][1]
                 result['results'] = self.recognize(rows)
-            return reply('200 OK', result)
+            body = reply('200 OK', result)
+            return daily_stats.sent(body, self.path, bucket, result.get('results'))
         except sqlite3.Error:
             return reply('503 Service Unavailable', {'code': 'storage_unavailable'})
 

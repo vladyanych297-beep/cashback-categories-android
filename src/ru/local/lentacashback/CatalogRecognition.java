@@ -47,6 +47,7 @@ final class CatalogRecognition {
             try {
                 c.setConnectTimeout(10000); c.setReadTimeout(12000); c.setInstanceFollowRedirects(false);
                 c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                c.setRequestProperty("X-Cashback-Build", (BuildEdition.TEST ? "test/" : "free/") + BuildEdition.VERSION);
                 c.setDoOutput(true);
                 byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8); c.setFixedLengthStreamingMode(payload.length);
                 if (task.cancelled || !reports.enabled()) return false;
