@@ -55,6 +55,8 @@ final class PurchaseStatisticsView {
         panel.setOrientation(LinearLayout.VERTICAL);
         parent.addView(panel);
         render(activity, panel, receipts, categories, prefs, defaultStart, defaultEnd, chain);
+        // Demo receipts have no retailer or live catalog.
+        if (chain.isEmpty()) return;
         String before;
         try (CatalogDictionary catalog = new CatalogDictionary(activity)) { before = catalog.analysisRevision(chain); }
         catch (RuntimeException unavailable) { before = ""; }
@@ -112,7 +114,7 @@ final class PurchaseStatisticsView {
         }, false);
 
         JSONArray analyzed = receipts;
-        try (CatalogDictionary catalog = new CatalogDictionary(activity)) { analyzed = catalog.forAnalysis(chain, receipts); }
+        if (!chain.isEmpty()) try (CatalogDictionary catalog = new CatalogDictionary(activity)) { analyzed = catalog.forAnalysis(chain, receipts); }
         catch (Exception unavailable) { text(activity, panel, "Не удалось прочитать уточнённые названия. Показаны сохранённые названия чеков.", 13, false); }
         List<PurchaseTotals.Receipt> parsed = new ArrayList<>();
         for (int r = 0; r < analyzed.length(); r++) {
@@ -158,7 +160,7 @@ final class PurchaseStatisticsView {
         if (report.unmatchedItems > 0) {
             text(activity, panel, "Без подходящей категории кэшбэка — " + money(report.unmatchedCents), 16, true);
             java.util.Map<String, String> dictionary = java.util.Collections.emptyMap(), rules = java.util.Collections.emptyMap();
-            try (CatalogDictionary catalog = new CatalogDictionary(activity)) { dictionary = catalog.products(chain); rules = catalog.rules(chain); }
+            if (!chain.isEmpty()) try (CatalogDictionary catalog = new CatalogDictionary(activity)) { dictionary = catalog.products(chain); rules = catalog.rules(chain); }
             catch (RuntimeException unavailable) { text(activity, panel, "Сохранённый товарный справочник недоступен. Закройте и откройте отчёт.", 13, false); }
             text(activity, panel, "Товарные группы этой сети", 15, true);
             for (PurchaseTotals.CategoryTotal category : CatalogMerchandise.group(chain, report.unmatchedProducts, dictionary, rules)) categoryRow(activity, panel, category);

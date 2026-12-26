@@ -163,6 +163,7 @@ abstract class StoreActivity extends Activity {
 
         dashboard = new ScrollView(this);
         dashboardBody = new LinearLayout(this);
+        CatalogDictionary.watchDashboard(dashboardBody, CatalogProduct.chainForStore(storeName()), () -> !showingBrowser && phase == Phase.IDLE, this::renderDashboard);
         dashboardBody.setOrientation(LinearLayout.VERTICAL);
         dashboardBody.setPadding(dp(18), dp(8), dp(18), dp(28));
         dashboard.addView(dashboardBody);

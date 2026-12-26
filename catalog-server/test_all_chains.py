@@ -33,3 +33,18 @@ class AllChainsTest(unittest.TestCase):
   self.assertEqual(catalog.resolve(self.path),{'resolved':5,'pending':0})
   with connect(self.path) as db:self.assertEqual(db.execute("SELECT COUNT(*) FROM observation_categories WHERE basis='name_rule' AND category!=''").fetchone()[0],5)
   for chain in catalog.HOSTS:self.assertNotIn('частное'.encode(),self.call(chain)[1])
+
+ def test_receipt_rules_and_private_report(self):
+  self.publish([],set(catalog.HOSTS))
+  with connect(self.path) as db:
+   for chain in catalog.HOSTS:
+    for name in ['Домик в деревне молоко 3,2%', 'СМЕТ. 20% 300Г', 'Кеф.1%', 'EPICA Йог. клубника','Твор. 5%']:
+     self.assertEqual(catalog.classify(db,chain,name)['basis'],'name_rule', (name,chain))
+    for name in ['Молокоотсос ручной','Йогуртница','Сметанник']:
+     self.assertIsNone(catalog.classify(db,chain,name))
+    db.executemany('INSERT INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)',validate({'chain':chain,'consent_version':4,'products':[{'name':'АБВГ контрольный товар'},{'name':'СМЕТ. 20% 300Г'}]}))
+  self.assertEqual(catalog.resolve(self.path),{'resolved':5,'pending':5})
+  report=catalog.write_report(self.path)
+  for store in report['stores'].values():
+   self.assertEqual((store['total'],store['by_name'],store['pending']),(2,1,1))
+   self.assertEqual(store['items'][0]['name'],'АБВГ контрольный товар')

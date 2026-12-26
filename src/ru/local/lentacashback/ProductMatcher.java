@@ -30,7 +30,7 @@ final class ProductMatcher {
     // increasing a cashback estimate for a category that may not include them.
     public static boolean matches(String category, String product) {
         String c = normalize(category);
-        String p = normalize(product);
+        String p = receiptName(product);
         if (c.contains("подписк")) return false;
         if (c.equals("мед, варенье, джемы")) return starts(p,"^(Мед |Варенье|Джем|Повидло)");
         if (c.equals("готовая кулинария")) return starts(p,"^(Салат готовый|Блюдо готовое|Готовое блюдо|Кулинария)");
@@ -55,7 +55,7 @@ final class ProductMatcher {
         if (c.contains("salton")) return starts(p,"salton") && starts(p,"обув|крем|губка|пропитка|дезодорант");
         if (c.equals("средства для гигиены рта")) return starts(p,"^(паста зубная|зубная паста|щетка зубная|зубная щетка|нить зубная|зубная нить|ополаскиватель.*(рта|полости))");
         if (c.equals("консервы рыбные")) return starts(p,"^(тунец|сайра|сардина|шпроты|горбуша|скумбрия|печень трески|консервы рыбные)") && starts(p,"консерв|в масле|в собственном соку|в томат|шпроты|печень трески");
-        if (c.equals("творог")) return starts(p,"^творог ");
+        if (c.equals("творог")) return starts(p,"^творог\\b");
         if (c.equals("кофе зерновой и растворимый")) return starts(p,"^кофе ") && starts(p,"зерн|растворим|сублимирован") && !starts(p,"напиток|молотый");
         if (c.equals("замороженные овощи и ягоды")) return starts(p,"заморож") && starts(p,"^(смесь овощ|смесь ягод|овощ|ягод|брокколи|капуста|фасоль|клубника|малина|вишня|черника|смородина)");
         if (c.equals("виноград")) return starts(p,"^виноград ");
@@ -92,9 +92,9 @@ final class ProductMatcher {
         if (c.contains("тихие красные вина")) return starts(p, "^вино.*красн") && !starts(p, "игрист|шампан");
         if (c.contains("сгущенное молоко")) return starts(p, "сгущенн|сгущенк");
         if (c.equals("ряженка")) return starts(p, "ряженк");
-        if (c.equals("йогурты")) return starts(p, "йогурт");
-        if (c.equals("йогурты и десерты")) return starts(p, "йогурт") || (starts(p, "десерт") && starts(p, "кисломолоч|фрукт"));
-        if (c.equals("кисломолочка")) return starts(p, "^(кефир|творог|сметан|ряженк|айран|тан\\b)");
+        if (c.equals("йогурты")) return starts(p, "^йогурт\\b");
+        if (c.equals("йогурты и десерты")) return starts(p, "^йогурт\\b") || (starts(p, "десерт") && starts(p, "кисломолоч|фрукт"));
+        if (c.equals("кисломолочка")) return starts(p, "^(кефир|творог|сметана|ряженка|айран|тан)\\b");
         if (c.equals("свежая выпечка")) return starts(p, "^(пирожок|пирожки|пончик|слойка|булк|булоч|пирог|кулич|пицц)|^хлеб.*(ржано.пшенич|пшенич|диетич)");
         if (c.contains("молочные коктейли") || c.contains("молочные десерты")) return starts(p, "(коктейль|десерт|пудинг).*молоч|молоч.*(коктейль|десерт)");
         if (c.contains("сезонные ягоды") || c.contains("экзотические фрукты")) return starts(p, "^(клубник|малин|черник|голубик|ежевик|смородин|крыжовник|банан|ананас|манго|киви|папайя|питахайя|маракуйя)");
@@ -109,7 +109,11 @@ final class ProductMatcher {
         if (c.contains("belster") || c.contains("santa rosa")) return starts(p, "^Сыр .*?(BELSTER|SANTA ROSA)");
         if (c.contains("supreme") || c.contains("grand plaisir")) return starts(p, "^Сыр .*?(SUPREME|GRAND PLAISIR)");
         if (c.contains("творожные массы")) return starts(p, "^(Масса творожная|Творожная масса|Сырок творожный)");
-        if (c.equals("молоко")) return starts(p, "^Молоко");
+        if (c.equals("молоко")) return starts(p, "^молоко\\b") && !starts(p, "сгущен|сухое|кокосов|миндальн|овсян|соев|для тела");
+        if (c.equals("сметана")) return starts(p, "^сметана\\b");
+        if (c.equals("кефир")) return starts(p, "^кефир\\b");
+        if (c.equals("сливки")) return starts(p, "^сливки\\b");
+        if (c.equals("молочные продукты")) return starts(p, "^(молоко|кефир|сметана|творог|йогурт|ряженка|сливки)\\b") && !starts(p,"кокосов|миндальн|овсян|соев|для тела");
         if (c.contains("кисломолочные напитки")) return starts(p, "^(Кефир|Йогурт питьевой|Айран|Ряженка|Снежок|Тан )");
         if (c.contains("сыры твердые") || c.contains("твердые сыры")) return starts(p, "^Сыр ") && !starts(p, "творожн|плавлен|мягк|рассольн|брынз|фета|моцарел|рикотт|маскарпон|камамбер|адыгей");
         if (c.equals("фрукты")) return starts(p, "^(Яблок|Груш|Банан|Апельсин|Мандарин|Лимон|Грейпфрут|Помело|Киви|Манго|Ананас|Персик|Нектарин|Абрикос|Слив|Хурма|Гранат|Виноград)");
@@ -134,7 +138,7 @@ final class ProductMatcher {
         if (c.equals("сладости")) return starts(p, "^(Печенье|Карамель|Конфеты|Шоколад|Пастила|Зефир|Драже|Пирожное|Изделие мучное кондитерское|Мармелад|Жевательная резинка)\\b");
         if (c.equals("колбасы")) return starts(p, "^(Колбаса|Сосиски|Сардельки|Ветчина)\\b");
         if (c.equals("яйцо")) return starts(p, "^Яйцо\\b");
-        if (c.contains("молоко") && c.contains("сливки")) return starts(p, "^(Молоко пастеризованное|Молоко ультрапастеризованное|Сливки)\\b");
+        if (c.contains("молоко") && c.contains("сливки")) return starts(p, "^(Молоко|Сливки)\\b") && !starts(p, "сгущен|сухое|кокосов|миндальн|овсян|соев|для тела");
         if (c.contains("масло сливочное")) return starts(p, "^Масло сливочное\\b");
         if (c.contains("бытовая химия")) return starts(p, "^(Стиральный порошок|Средство для стирки|Гель для стирки|Средство чистящее|Пена для очищения обуви)\\b");
         if (c.contains("снэки")) return starts(p, "^(Батончик|Чипсы|Сухарики|Семечки|Орехи|Сырные шарики|Семена чиа|Тараллини|Ядра подсолнечника|Хлебцы)\\b");
@@ -151,6 +155,27 @@ final class ProductMatcher {
         if (c.equals("кофе, какао")) return starts(p, "^(Кофе|Какао|Напиток кофейный)\\b");
         if (c.equals("чай")) return starts(p, "^Чай ");
         return false;
+    }
+
+    // Only move known leading brands, keeping them available for branded offers.
+    private static final Pattern BRAND = Pattern.compile(
+            "^[«\"]?(домик в деревне|простоквашино|вкуснотеево|село зеленое|экомилк|савушкин|эпика|epica|активиа|чудо|данон|danone|красная цена|моя цена|пестравка)[»\"]?[ ,:–-]+(?=(?:молоко|сметана|кефир|творог|йогурт|сливки|сыр|масло|ряженка|смет|твор|йог|кеф|мол)(?:$|[^\\p{L}]))");
+    private static final Pattern SHORT = Pattern.compile("^(смет|твор|кеф|йог|мол)(?:\\.\\s*|\\s+)(?=\\S)");
+    static String receiptName(String value) {
+        String name = normalize(value);
+        java.util.regex.Matcher brand = BRAND.matcher(name);
+        if (brand.find()) name = name.substring(brand.end()) + " " + brand.group(1);
+        java.util.regex.Matcher shortName = SHORT.matcher(name);
+        if (!shortName.find()) return name;
+        String rest = name.substring(shortName.end());
+        switch (shortName.group(1)) {
+            case "смет": return "сметана " + rest;
+            case "кеф": return "кефир " + rest;
+            case "йог": return "йогурт " + rest;
+            case "твор": return starts(rest, "^\\d+(?:[.,]\\d+)?\\s*%") ? "творог " + rest : name;
+            case "мол": return starts(rest, "^(?:\\d+(?:[.,]\\d+)?\\s*%|пастериз|ультрапастериз)") ? "молоко " + rest : name;
+            default: return name;
+        }
     }
 
     static String normalize(String value) {

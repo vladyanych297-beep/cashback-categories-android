@@ -149,6 +149,7 @@ public final class LentaActivity extends Activity {
 
         dashboard = new ScrollView(this);
         dashboardBody = new LinearLayout(this);
+        CatalogDictionary.watchDashboard(dashboardBody, "lenta", () -> !showingBrowser && phase == Phase.IDLE, this::renderDashboard);
         dashboardBody.setOrientation(LinearLayout.VERTICAL);
         dashboardBody.setPadding(dp(18), dp(10), dp(18), dp(30));
         dashboard.addView(dashboardBody);
@@ -486,7 +487,7 @@ public final class LentaActivity extends Activity {
         if (!categoriesFresh()) { say("Период категорий не определён или устарел. Проверьте доступный период на сайте Ленты."); showBrowser(); return; }
         reviewedDate = java.time.LocalDate.now();
         reviewedSignature = CategoryConfirmation.signature(categories, categoryMonth, 5, reviewedDate);
-        CategoryConfirmation.show(this, "Лента", categoryMonth, RecommendationEngine.rank(receipts, categories), 5, 5, names -> {
+        CategoryConfirmation.show(this, "Лента", categoryMonth, RecommendationEngine.rank(analysisReceipts(), categories), 5, 5, names -> {
             confirmedNames = names; phase = Phase.VERIFY; attempts = 0;
             say("Проверяю период и условия перед сохранением выбора…"); showBrowser(); scheduleTick(100);
         });
@@ -542,6 +543,11 @@ public final class LentaActivity extends Activity {
         } else scheduleTick(1200);
     }
 
+    private JSONArray analysisReceipts() {
+        try (CatalogDictionary catalog = new CatalogDictionary(this)) {
+            return catalog.forAnalysis("lenta", receipts);
+        } catch (Exception unavailable) { return receipts; }
+    }
     private void renderDashboard() {
         if (dashboardBody == null) return;
         dashboardDate = java.time.LocalDate.now();
@@ -556,7 +562,8 @@ public final class LentaActivity extends Activity {
         if (!fresh) addText("Категории требуют обновления для текущего месяца. Старые ставки не используются для рекомендаций.", 15, true);
         boolean historyReady=historyComplete && journal.complete();
         if(!historyReady)addText("Рекомендации появятся после полной проверки истории. Нажмите «Повторить загрузку».",15,true);
-        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rank(receipts, fresh && historyReady ? categories : new JSONArray());
+        JSONArray analyzed = analysisReceipts();
+        List<RecommendationEngine.Recommendation> ranked = RecommendationEngine.rank(analyzed, fresh && historyReady ? categories : new JSONArray());
         int shown = 0;
         double totalBenefit=0;
         for (RecommendationEngine.Recommendation r : ranked) {
@@ -566,7 +573,7 @@ public final class LentaActivity extends Activity {
             totalBenefit+=r.contribution;
             addText(shown + ". " + r.name + " — " + money(r.spend) + " ₽ за последние 90 дней", 17, true);
             addText("Ставка " + format(r.rate) + "% · вклад в набор ≈ " + money(r.contribution) + " ₽ · позиций в чеках: " + r.items, 13, false);
-            RecommendationDetails.add(this,dashboardBody,r,ranked,receipts,categories,5);
+            RecommendationDetails.add(this,dashboardBody,r,ranked,analyzed,categories,5);
         }
         if(shown>0)addText("Расчётная выгода набора на покупках за 90 дней: ≈ " + money(totalBenefit) + " ₽ без повторного учёта одного товара. Приоритет — сначала наиболее выгодные категории; доступность зависит от уровня Ленты.",14,false);
         if (shown == 0) addText("Пока нет данных для рекомендации. Откройте «Ленту» и обновите историю.", 16, false);

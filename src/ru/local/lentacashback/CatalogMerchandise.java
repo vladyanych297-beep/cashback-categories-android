@@ -19,17 +19,19 @@ final class CatalogMerchandise {
     static String category(String chain, String name, Map<String, String> dictionary, Map<String, String> rules) {
         String found = dictionary.get(key(name));
         if (found != null) return found;
-        String typed = typeKey(name), best = "", category = null;
+        String normalized = ProductMatcher.receiptName(name);
+        String typed = typeKey(normalized), best = "", category = null;
         for (Map.Entry<String, String> rule : rules.entrySet()) {
             String prefix = rule.getKey();
-            boolean whole = prefix.endsWith(" ");
+            boolean whole = prefix.endsWith(" ") || prefix.equals("молоко") || prefix.equals("йогурт") || prefix.equals("кефир");
             String text = whole ? prefix.trim() : prefix;
+            if ("сметан".equals(text) && !typed.equals("сметана") && !typed.startsWith("сметана ")) continue;
             if (typed.startsWith(text) && (!whole || typed.length() == text.length() || !Character.isLetter(typed.charAt(text.length()))) && text.length() > best.length()) {
                 best = text; category = rule.getValue();
             }
         }
         if (category != null) return category + " · по названию";
-        return "magnit".equals(chain) ? MagnitProductCategories.category(name) : "Категория товара не определена";
+        return "magnit".equals(chain) ? MagnitProductCategories.category(normalized) : "Категория товара не определена";
     }
     static List<PurchaseTotals.CategoryTotal> group(String chain, Map<String, PurchaseTotals.ProductTotal> products,
                                                    Map<String, String> dictionary, Map<String, String> rules) {

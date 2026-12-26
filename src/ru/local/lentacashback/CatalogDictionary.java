@@ -256,6 +256,33 @@ final class CatalogDictionary extends SQLiteOpenHelper {
             finally { if (finished != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(finished); }
         });
     }
+    // Also notice downloads made by the background job in a separate process.
+    static void watchDashboard(android.view.View view, String chain, java.util.function.BooleanSupplier ready, Runnable redraw) {
+        view.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            String seen;
+            final Runnable poll = new Runnable() {
+                public void run() {
+                    if (!view.isAttachedToWindow()) return;
+                    if (view.isShown() && view.hasWindowFocus() && ready.getAsBoolean()) {
+                        try (CatalogDictionary db = new CatalogDictionary(view.getContext())) {
+                            String latest = db.analysisRevision(chain);
+                            if (!latest.equals(seen)) {
+                                seen = latest;
+                                redraw.run();
+                            }
+                        } catch (android.database.SQLException e) {
+                            android.util.Log.w("CatalogDictionary", "Revision unavailable");
+                        }
+                    }
+                    view.postDelayed(this, 5000);
+                }
+            };
+            public void onViewAttachedToWindow(android.view.View v) { v.post(poll); }
+            public void onViewDetachedFromWindow(android.view.View v) { v.removeCallbacks(poll); }
+        });
+        refresh(view.getContext(), chain, null);
+    }
+
     static void schedule(Context context) {
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         JobInfo pending = scheduler.getPendingJob(JOB_ID);

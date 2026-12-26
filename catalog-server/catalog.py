@@ -1,5 +1,9 @@
 """Official retailer catalogs. Observation names are never exposed by the read API."""
 import argparse
+import re
+import tempfile
+from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -121,6 +125,31 @@ def load_rules(chain):
     return rules
 
 
+# Keep the original receipt name for exact lookups. Only expand known types.
+_BRAND = re.compile(r'^[«"]?(?:домик в деревне|простоквашино|вкуснотеево|село зеленое|экомилк|савушкин|эпика|epica|активиа|чудо|данон|danone|красная цена|моя цена|пестравка)[»"]?[ ,:–-]+(?=(?:молоко|сметана|кефир|творог|йогурт|сливки|сыр|масло|ряженка|смет|твор|йог|кеф|мол)(?:$|[^а-яa-z]))')
+_SHORT = re.compile(r'^(смет|кеф|йог|твор|мол)(?:\.\s*|\s+)(\S.*)$')
+_TYPES = {'смет':'сметана', 'кеф':'кефир', 'йог':'йогурт', 'твор':'творог', 'мол':'молоко'}
+
+
+def receipt_type(name):
+    name = _BRAND.sub('', normalize(name))
+    match = _SHORT.match(name)
+    if match:
+        prefix, rest = match.groups()
+        if (prefix not in ('мол', 'твор') or re.match(r'\d+(?:[.,]\d+)?\s*%', rest)
+                or (prefix == 'мол' and rest.startswith(('пастериз','ультрапастериз')))):
+            name = _TYPES[prefix] + ' ' + rest
+    return type_key(name)
+
+
+def rule_matches(key, rule):
+    prefix = rule['prefix']
+    if prefix == 'сметан':
+        return key == 'сметана' or key.startswith('сметана ')
+    whole = rule.get('whole') or prefix in ('молоко','кефир','йогурт')
+    return key.startswith(prefix) and (not whole or len(key) == len(prefix) or not key[len(prefix)].isalpha())
+
+
 def classify(db, chain, name, rules=None):
     if chain not in HOSTS: raise ValueError('invalid chain')
     found = db.execute('SELECT category,source_url FROM catalog_products WHERE chain=? AND name_key=?', (chain, normalize(name))).fetchone()
@@ -130,8 +159,8 @@ def classify(db, chain, name, rules=None):
         row = db.execute('SELECT body FROM catalog_snapshots WHERE chain=?', (chain,)).fetchone()
         if row is None: return None
         rules = json.loads(row[0]).get('rules', [])
-    key = type_key(name)
-    choices = [r for r in rules if key.startswith(r['prefix']) and (not r.get('whole') or len(key) == len(r['prefix']) or not key[len(r['prefix'])].isalpha())]
+    key = receipt_type(name)
+    choices = [r for r in rules if rule_matches(key, r)]
     if not choices: return None
     rule = max(choices, key=lambda r: len(r['prefix']))
     return {'category':rule['category'], 'basis':'name_rule'}
@@ -159,7 +188,35 @@ def resolve(path, limit=200):
                 db.execute('INSERT OR REPLACE INTO observation_categories VALUES(?,?,?,?,?)', (key, chain, category, found['basis'] if found else '', time.time_ns()))
                 db.execute('UPDATE observations SET status=? WHERE key=?', ('resolved' if found else 'unverified', key))
                 counts['resolved' if found else 'pending'] += 1
+    write_report(path)
     return counts
+
+
+def write_report(path):
+    """Private diagnostics only. Never include receipt details in a public snapshot."""
+    target = Path(path).parent / 'unrecognized.json'
+    groups = {c: {'total':0, 'exact':0, 'by_name':0, 'pending':0, 'items':[]} for c in sorted(HOSTS)}
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        rows = db.execute("""SELECT o.chain,o.name,o.first_seen,o.product_id!='',c.basis
+            FROM observations o LEFT JOIN observation_categories c ON c.key=o.key
+            ORDER BY o.chain,o.first_seen DESC,o.key""")
+        for chain,name,first,has_id,basis in rows:
+            group = groups[chain]
+            group['total'] += 1
+            if basis in ('official_id','official_exact'):
+                group['exact'] += 1
+            elif basis == 'name_rule':
+                group['by_name'] += 1
+            else:
+                group['pending'] += 1
+                group['items'].append({'name':name,'first_seen':first,
+                    'reason':'awaiting_check' if basis is None else 'unknown_id' if has_id else 'no_match'})
+    report = {'updated_utc':datetime.now(timezone.utc).isoformat(),'stores':groups}
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent, delete=False) as f:
+        tmp = Path(f.name)
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    tmp.replace(target)
+    return report
 
 
 def refresh_rules(db):
