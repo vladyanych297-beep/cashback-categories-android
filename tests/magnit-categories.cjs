@@ -5,6 +5,7 @@ const code = fs.readFileSync('res/raw/magnit_categories.js','utf8')
   .replaceAll('__NEXT_MONTH__','Ноябрь').replaceAll('__CURRENT_MONTH__','октябрь 2026');
 const active = ['Чипсы\n5%', 'Молоко\n20%', 'Базовый кешбэк\n2%'].map(innerText => ({innerText,
   querySelector:()=>({innerText:innerText.split('\n')[0]})}));
+active.push({innerText:'Базовый кэшбэк\n2%',querySelector:()=>({innerText:'Базовый кэшбэк'})});
 const locked = JSON.parse(vm.runInNewContext(code, {window:{}, document:{
   body:{innerText:'Категории с кешбэком\nУвеличить до 13 категорий'},
   querySelector:()=>({querySelectorAll:()=>[]}),
@@ -19,6 +20,7 @@ const cards = [{innerText:'Молоко\n20%',querySelector:()=>({checked:true})
   {innerText:'Чипсы\n5%',querySelector:()=>({checked:false})},
   {innerText:'Кешбэк с подпиской\n30%',querySelector:()=>null},
   {innerText:'Базовый кешбэк\n2%',querySelector:()=>({checked:true})}];
+cards.push({innerText:'Базовый кэшбэк\n2%',querySelector:()=>({checked:false})});
 const picker = JSON.parse(vm.runInNewContext(code, {window:{}, document:{
   body:{innerText:'Выберите ещё 9 категорий с кешбэком в ноябре'},
   querySelector:()=>null, querySelectorAll:selector=>selector==='.cashback-card'?cards:[]

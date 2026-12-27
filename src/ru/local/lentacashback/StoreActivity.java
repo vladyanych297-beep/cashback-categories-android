@@ -108,10 +108,22 @@ abstract class StoreActivity extends Activity {
             historyNotice = prefs().getString("history_notice", "");
             receipts = deduplicateReceipts(receipts);
             categories = new JSONArray(prefs().getString("categories", "[]"));
+            if ("Магнит".equals(storeName())) {
+                java.util.LinkedHashMap<String,JSONObject> distinct = new java.util.LinkedHashMap<>();
+                for(int i=0;i<categories.length();i++) {
+                    JSONObject row=categories.optJSONObject(i);
+                    if(row==null) continue;
+                    String key=CashbackRules.categoryKey(row.optString("name"));
+                    if(!distinct.containsKey(key) || row.optBoolean("selected")) distinct.put(key,row);
+                }
+                categories=new JSONArray(distinct.values());
+            }
             categoryMonth = prefs().getString("month", "");
             categoryLimit = prefs().getInt("category_limit", 5);
             categoriesChecked = prefs().getString("categories_checked", "");
             categoriesReadOnly = prefs().getBoolean("categories_read_only", false);
+            if (categoriesReadOnly && "Магнит".equals(storeName()) && categories.length()>0)
+                categoryLimit = Math.min(categoryLimit, categories.length());
             if (prefs().getInt("categories_schema", 0) < categorySchemaVersion()) {
                 categoriesChecked = "";
                 categoryMonth = "";
@@ -360,12 +372,13 @@ abstract class StoreActivity extends Activity {
     private void processDetail(JSONObject data) {
         if (!data.optBoolean("ready")) {
             if (requireCompleteHistoryForRecommendations() && (data.optBoolean("unavailable") || attempts >= 18)) {
-                if (++detailRetries <= 2) {
+                boolean summaryOnly = pendingSummary != null && pendingSummary.optBoolean("detailUnavailable");
+                if (++detailRetries <= (summaryOnly ? 3 : 2)) {
                     attempts = 0; say("Повторяю загрузку чека " + (targetIndex + 1) + " из " + receiptCount + "…");
                     phase = Phase.HISTORY;
-                    web.loadUrl(historyUrl()); scheduleTick(3000); return;
+                    web.loadUrl(historyUrl()); scheduleTick(summaryOnly ? 2000L * detailRetries : 3000L); return;
                 }
-                if (data.optBoolean("unavailable") && pendingSummary != null && pendingSummary.optBoolean("detailUnavailable")) {
+                if (summaryOnly && (data.optBoolean("unavailable") || data.optBoolean("emptyDetail"))) {
                     try { LocalDate.parse(pendingSummary.getString("date")); }
                     catch (Exception invalid) { pendingSummary = null; }
                     if (pendingSummary != null && pendingSummary.optDouble("paid", -1) >= 0) { processDetail(pendingSummaryWithReady()); return; }

@@ -16,6 +16,15 @@ public final class MonthlyReminder extends BroadcastReceiver {
     private static final String FIRE = "ru.local.lentacashback.MONTHLY_REMINDER";
     private static final String CHANNEL = "monthly_categories";
     private static final int ID = 510;
+    private static final String PREVIEW = FIRE + ".PREVIEW";
+
+    static void preview(Context context) {
+        if (!enabled(context)) return;
+        context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP, System.currentTimeMillis()+10000,
+                PendingIntent.getBroadcast(context, ID+1,
+                    new Intent(context, MonthlyReminder.class).setAction(PREVIEW), PendingIntent.FLAG_IMMUTABLE));
+    }
 
     private static SharedPreferences settings(Context context) {
         return context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE);
@@ -28,7 +37,7 @@ public final class MonthlyReminder extends BroadcastReceiver {
     static void setEnabled(Context context, boolean enabled) {
         settings(context).edit().putBoolean("enabled", enabled).apply();
         schedule(context);
-        if (!enabled) context.getSystemService(NotificationManager.class).cancel(ID);
+        if (!enabled) { context.getSystemService(NotificationManager.class).cancel(ID); context.getSystemService(NotificationManager.class).cancel(ID+1); }
     }
 
     private static void schedule(Context context) {
@@ -50,17 +59,18 @@ public final class MonthlyReminder extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         if (!enabled(context)) return;
         schedule(context);
-        if (!FIRE.equals(intent.getAction())) return;
+        boolean preview = PREVIEW.equals(intent.getAction());
+        if (!preview && !FIRE.equals(intent.getAction())) return;
 
         NotificationManager notifications = context.getSystemService(NotificationManager.class);
         String month = YearMonth.now().toString();
-        if (!notifications.areNotificationsEnabled() || month.equals(settings(context).getString("sent", ""))) return;
+        if (!notifications.areNotificationsEnabled() || (!preview && month.equals(settings(context).getString("sent", "")))) return;
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
                 "Напоминания о категориях", NotificationManager.IMPORTANCE_DEFAULT));
         Intent openStores = new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent open = PendingIntent.getActivity(context, ID, openStores, PendingIntent.FLAG_IMMUTABLE);
-        notifications.notify(ID, new Notification.Builder(context, CHANNEL)
+        notifications.notify(preview ? ID+1 : ID, new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle("Проверьте категории кэшбэка")
                 .setContentText("Откройте магазины и обновите рекомендации на новый месяц.")
@@ -68,6 +78,6 @@ public final class MonthlyReminder extends BroadcastReceiver {
                 .setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .build());
-        settings(context).edit().putString("sent", month).apply();
+        if (!preview) settings(context).edit().putString("sent", month).apply();
     }
 }

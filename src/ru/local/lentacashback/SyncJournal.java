@@ -59,6 +59,13 @@ final class SyncJournal {
     }
     private boolean usable(JSONObject row) {
         if(row==null || row.optString("url").isEmpty() || row.optBoolean("detailUnavailable") || row.optJSONArray("items")==null || row.optJSONArray("items").length()==0)return false;
+        if (row.optString("url").startsWith("auchan:")) {
+            JSONArray items=row.optJSONArray("items");
+            for(int i=0;i<items.length();i++) {
+                JSONObject item=items.optJSONObject(i);
+                if(item==null || item.optString("name").isEmpty() || "Товар без названия".equals(item.optString("name")))return false;
+            }
+        }
         try { LocalDate date=LocalDate.parse(row.optString("date"));return !date.isAfter(LocalDate.now()); }
         catch(Exception invalid) { return false; }
     }

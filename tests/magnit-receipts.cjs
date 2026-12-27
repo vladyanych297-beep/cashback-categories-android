@@ -9,7 +9,7 @@ function parse(rows, total, options = {}) {
   const panel = {innerText: text, querySelectorAll: () => nodes};
   const window = options.target ? {__esiMagnitTarget: options.target} : {};
   const context = vm.createContext({window, location: {href: 'https://magnit.ru/profile/transactions/test'},
-    Date: {now: () => clock}, document: {body: {innerText: options.error || text}, querySelector: () => panel}});
+    Date: {now: () => clock}, document: {body: {innerText: options.error || (options.banner ? options.banner+'\n' : '')+text}, querySelector: () => panel}});
   vm.runInContext(source, context); clock += 1500;
   return JSON.parse(vm.runInContext(source, context));
 }
@@ -32,5 +32,7 @@ assert.equal(parse([['Товар', '10₽']], '10', {target: {cents: 2000}}).rea
 assert.equal(parse([['Товар', '10₽']], '10', {target: {cents: 1000, time: '09:00'}}).ready, false);
 assert.equal(parse([['Товар', '10₽']], '10', {target: {cents: 1000, time: '18:28'}}).ready, true);
 assert.equal(parse([['Товар', '10₽']], '10', {error: 'Не удалось загрузить данные'}).unavailable, true);
+assert.equal(parse([['Товар','10₽']], '10', {target:{cents:1000,time:'18:28'},banner:'Не удалось загрузить данные'}).ready,true);
+assert.equal(parse([], '10', {target:{cents:1000,time:'18:28'}}).emptyDetail,true);
 assert.equal(parse([['Подарок', '0₽']], '0').ready, true);
 console.log('PASS: Magnit line totals, quantities, one-decimal and grouped currency, bonus payment, incomplete and stale receipts.');

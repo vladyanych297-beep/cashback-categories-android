@@ -59,6 +59,24 @@ public final class LentaActivity extends Activity {
     private long evaluationId;
     private boolean saveVerificationReloaded;
     private int unauthorizedPolls;
+    private int sessionRechecks;
+    private int loginSignals;
+
+    private void verifyLogin(boolean signedOut) {
+        if (phase != Phase.AUTH) { openLoginPage(false); return; }
+        // A redirect or a guest header can precede the account page. Never reload an OTP form.
+        if (++loginSignals < 4) { scheduleTick(900); return; }
+        if (sessionRechecks >= 1) {
+            if (signedOut) openLoginPage(false);
+            else { stopSync("Страница Ленты не загрузилась. Повторите обновление."); showDashboard(); }
+            return;
+        }
+        sessionRechecks++; attempts = 0;
+        loginSignals = unauthorizedPolls = 0;
+        say("Повторно проверяю доступ к категориям Ленты…");
+        web.loadUrl(CATEGORIES);
+        scheduleTick(1600);
+    }
     private boolean showingBrowser = false;
     private java.time.LocalDate dashboardDate;
     private boolean categoriesReadOnly;
@@ -236,7 +254,7 @@ public final class LentaActivity extends Activity {
     private void say(String message) { status.setText(message); }
 
     private void startSync() {
-        evaluationId++;unauthorizedPolls=0;
+        evaluationId++;unauthorizedPolls=0;sessionRechecks=0;loginSignals=0;
         journal.attempt();
         reviewRequested = false;
         phase = Phase.AUTH;
@@ -273,7 +291,7 @@ public final class LentaActivity extends Activity {
 
     private void tick() {
         if (phase == Phase.IDLE || evaluating) return;
-        if(unauthorizedPolls>0 && ++unauthorizedPolls>12){unauthorizedPolls=0;openLoginPage(false);return;}
+        if(phase!=Phase.AUTH && unauthorizedPolls>0 && ++unauthorizedPolls>12){unauthorizedPolls=0;openLoginPage(false);return;}
         if (phase == Phase.CHECK_SAVED && attempts >= 30) { phase = Phase.IDLE; say("Сохранение не подтверждено. Проверьте выбранные категории на сайте Ленты; повторного сохранения не выполнялось."); return; }
         if (++attempts > 120) {
             stopSync("Не удалось прочитать страницу: " + historyDiagnostic + ". Повторите загрузку; проверенные чеки сохранены.");
@@ -283,12 +301,23 @@ public final class LentaActivity extends Activity {
         String url = web.getUrl();
         if (!isAccountUrl(url)) {
             if (url == null || "about:blank".equals(url)) { scheduleTick(900); return; }
-            openLoginPage(false);
-            return;
+            if (phase != Phase.AUTH || !"lenta.com".equalsIgnoreCase(Uri.parse(url).getHost())) { openLoginPage(false); return; }
         }
         evaluating = true;
         evalJson(AppUi.raw(this, "login_gate"), auth -> {
-            if (auth.optBoolean("loginRequired")) { openLoginPage(auth.optBoolean("formVisible")); return; }
+            if (auth.optBoolean("formVisible")) { openLoginPage(true); return; }
+            if (!isAccountUrl(web.getUrl())) { verifyLogin(auth.optBoolean("loginRequired")); return; }
+            if (phase == Phase.AUTH) {
+                boolean guest = auth.optBoolean("loginRequired");
+                evaluating = true;
+                evalJson("window.__esiInspectOnly=true;" + categoriesScript(), data -> {
+                    if (data.optBoolean("ready")) { unauthorizedPolls = 0; beginSync(); }
+                    else if (guest || unauthorizedPolls > 0 || attempts >= 16) verifyLogin(guest);
+                    else { loginSignals = 0; scheduleTick(900); }
+                });
+                return;
+            }
+            if (auth.optBoolean("loginRequired")) { openLoginPage(false); return; }
             readCurrentPage();
         });
     }
@@ -312,11 +341,7 @@ public final class LentaActivity extends Activity {
     private void readCurrentPage() {
         if (phase == Phase.IDLE) return;
         evaluating = true;
-        if (phase == Phase.AUTH) evalJson("window.__esiInspectOnly=true;" + categoriesScript(), data -> {
-            if (data.optBoolean("ready")){unauthorizedPolls=0;beginSync();}
-            else scheduleTick(900);
-        });
-        else if (phase == Phase.HISTORY) evalJson(HISTORY_JS, new Result() {
+        if (phase == Phase.HISTORY) evalJson(HISTORY_JS, new Result() {
             @Override public void accept(JSONObject data) { processHistory(data); }
         });
         else if (phase == Phase.DETAIL) evalJson(DETAIL_JS, new Result() {

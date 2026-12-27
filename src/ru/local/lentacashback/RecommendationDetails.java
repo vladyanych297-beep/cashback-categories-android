@@ -32,7 +32,7 @@ final class RecommendationDetails {
             JSONArray items=receipt.optJSONArray("items");boolean matched=false;
             if(items!=null)for(int p=0;p<items.length();p++) {
                 JSONObject item=items.optJSONObject(p);if(!RecommendationEngine.eligible(category,item))continue;
-                String name=item.optString("name");products.put(name,products.getOrDefault(name,0.0)+Math.round(item.optDouble("paid")*100)/100.0);matched=true;
+                String name=item.optString("catalogName",item.optString("name"));products.put(name,products.getOrDefault(name,0.0)+Math.round(item.optDouble("paid")*100)/100.0);matched=true;
             }
             if(matched){checks++;days.add(receipt.optString("date"));}
         }
@@ -46,7 +46,11 @@ final class RecommendationDetails {
         for(int i=0;i<plan.size();i++){selected[i]=plan.get(i).recommended;if(plan.get(i)==row)index=i;}
         double total=RecommendationEngine.selectedReward(plan,selected);
         List<String> alternatives=new ArrayList<>();List<double[]> comparisons=new ArrayList<>();
-        for(int i=0;i<plan.size();i++)if(!selected[i] && plan.get(i).items>0 && index>=0) {
+        java.util.Set<String> offered = new java.util.HashSet<>();
+        offered.add(CashbackRules.categoryKey(row.name));
+        for (int i=0;i<plan.size();i++) if(selected[i]) offered.add(CashbackRules.categoryKey(plan.get(i).name));
+        for(int i=0;i<plan.size();i++)if(!selected[i] && plan.get(i).items>0 && index>=0
+                && offered.add(CashbackRules.categoryKey(plan.get(i).name))) {
             boolean[] replaced=selected.clone();replaced[index]=false;replaced[i]=true;
             comparisons.add(new double[]{i,RecommendationEngine.selectedReward(plan,replaced)});
         }

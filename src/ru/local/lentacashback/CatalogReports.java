@@ -76,6 +76,7 @@ final class CatalogReports extends SQLiteOpenHelper {
                     JSONObject item = items.optJSONObject(p); if (item == null || !(item.opt("name") instanceof String)) continue;
                     String name = CatalogProduct.unknownName(chain, item.optString("name"));
                     String id = CatalogProduct.productId(chain, item.optString("productId"));
+                    if (!id.isEmpty() && "Товар без названия".equals(item.optString("name"))) name = "Товар без названия";
                     if (name.isEmpty() || (id.isEmpty() ? known.containsKey(CatalogMerchandise.key(name)) : identities.containsKey(id))) continue;
                     String key = CatalogProduct.key(chain, name, id);
                     try (Cursor exists = db.rawQuery("SELECT sent FROM queue WHERE key=?", new String[]{key})) { if (exists.moveToFirst() && exists.getInt(0) == 0) continue; }

@@ -28,6 +28,9 @@ function receipt({date='2 ноября 2026, 11:23',total='254,90 ₽',rows=[art
  const document={querySelectorAll:s=>s==='[role="dialog"]'?[dialog]:[],body:node('Другой чек от 12 декабря')};
  return run('receipt',document,{window:{__esiAuchanExpected:{number:expectedNumber,date:'2026-11-02',time:'11:23',paid:254.9,itemsCount:3}}});
 }
+const altRow=article('','8,00 ₽'), findPart=altRow.querySelector;
+altRow.querySelector=s=>s==='img[alt]'?{alt:'Сметана 15%'}:findPart(s);
+assert.equal(receipt({rows:[article('Тест','123,45 ₽'),article('Тест','123,45 ₽'),altRow]}).items[2].name,'Сметана 15%');
 r=receipt();assert.equal(r.ready,true);assert.equal(r.items.length,3,'identical product lines are not deduplicated');
 assert.equal(r.items[0].paid,123.45,'use right-hand total, not rounded unit price');
 assert.equal(r.items[2].paid,8);assert.equal(r.items[2].cashbackEligible,false,'unnamed amount retained without inventing a product');

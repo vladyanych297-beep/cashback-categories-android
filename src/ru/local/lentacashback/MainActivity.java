@@ -18,6 +18,7 @@ public final class MainActivity extends Activity {
     private static final Uri PROJECT_COMMUNITY = Uri.parse("https://vk.ru/club244043208");
     private android.widget.Switch reminderSwitch;
     private RuStoreUpdates updates;
+    private Button previewReminder;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -103,8 +104,14 @@ public final class MainActivity extends Activity {
                 return;
             }
             MonthlyReminder.setEnabled(this, enabled);
+            previewReminder.setVisibility(enabled ? android.view.View.VISIBLE : android.view.View.GONE);
         });
         root.addView(reminderSwitch);
+        previewReminder = AppUi.button(this, root, "Проверить уведомление", () -> {
+            MonthlyReminder.preview(this);
+            android.widget.Toast.makeText(this,"Пробное уведомление придёт примерно через 10 секунд",android.widget.Toast.LENGTH_SHORT).show();
+        });
+        previewReminder.setVisibility(reminderSwitch.isChecked() ? android.view.View.VISIBLE : android.view.View.GONE);
         addText(root, "Около 10:00 по местному времени. Уведомление откроет список магазинов.", 13, Color.rgb(70, 78, 91));
     }
 
@@ -114,6 +121,7 @@ public final class MainActivity extends Activity {
                 && results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             MonthlyReminder.setEnabled(this, true);
             reminderSwitch.setChecked(true);
+            previewReminder.setVisibility(android.view.View.VISIBLE);
         }
     }
 

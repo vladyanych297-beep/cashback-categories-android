@@ -64,7 +64,10 @@ final class CatalogDictionary extends SQLiteOpenHelper {
                 JSONObject item = items.optJSONObject(i); if (item == null) continue;
                 item.remove("catalogName");
                 String name = names.get(CatalogProduct.productId(chain, item.optString("productId")));
-                if (name != null) item.put("catalogName", name);
+                if (name != null && !name.equals("Товар без названия")) {
+                    item.put("catalogName", name);
+                    if ("Товар без названия".equals(item.optString("name"))) item.put("cashbackEligible", true);
+                }
             }
         }
         return copy;

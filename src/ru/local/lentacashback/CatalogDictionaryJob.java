@@ -23,7 +23,8 @@ public final class CatalogDictionaryJob extends JobService {
             try (CatalogDictionary catalog = new CatalogDictionary(CatalogDictionaryJob.this)) {
                 for (String chain : CatalogDictionary.CHAINS) {
                     if (cancelled) break;
-                    if (!catalog.download(chain, false, this)) retry = true;
+                    if (!catalog.download(chain, true, this)) retry = true;
+                    else android.util.Log.i("CashbackSync", getPackageName() + " refreshed " + chain);
                 }
             } catch (RuntimeException error) { retry = true; android.util.Log.w("CatalogDictionary", "Catalog storage unavailable"); }
             finally { if (!cancelled) jobFinished(params, retry); }

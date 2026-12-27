@@ -6,7 +6,18 @@ public class ReceiptProbe26 {
  static void check(boolean ok,String m){if(!ok)throw new AssertionError(m);}
  public static void main(String[] args)throws Exception{
   ReceiptNamesTest.main(args);
+  check(CashbackRules.categoryKey("Базовый кешбэк").equals(CashbackRules.categoryKey("Базовый кэшбэк")), "duplicate base");
   for(String c:args){
+   JSONObject item=new JSONObject().put("name","СМЕТ. 20%").put("paid",120);
+   JSONArray list=new JSONArray().put(item);
+   JSONArray history=new JSONArray().put(new JSONObject().put("date",java.time.LocalDate.now().toString()).put("items",list));
+   JSONArray cats=new JSONArray().put(new JSONObject().put("name","Сметана").put("rate",5));
+   check(RecommendationEngine.rank(history,cats).get(0).score==6.0,c+" spend");
+   item.put("cashbackEligible",false);
+   check(RecommendationEngine.rank(history,cats).get(0).score==0,c+" excluded");
+   item.put("cashbackEligible",true).put("name","Товар без названия").put("catalogName","Сметана 20%");
+   check(RecommendationEngine.rank(history,cats).get(0).score==6.0,c+" resolved");
+
    JSONObject snap=new JSONObject(new String(Files.readAllBytes(Paths.get("/data/local/tmp/qa1426/"+c+".json")),"UTF-8"));
    JSONArray rows=snap.getJSONArray("rules");
    Map<String,String> r=new HashMap<>(),d=new HashMap<>();

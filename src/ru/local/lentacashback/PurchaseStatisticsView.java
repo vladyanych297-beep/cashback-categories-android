@@ -124,7 +124,12 @@ final class PurchaseStatisticsView {
             JSONArray rows = receipt.optJSONArray("items");
             if (rows != null) for (int i = 0; i < rows.length(); i++) {
                 JSONObject item = rows.optJSONObject(i);
-                if (item != null) items.add(new PurchaseTotals.Item(item.optString("catalogName", item.optString("name")), item.optDouble("paid", 0)));
+                if (item == null) continue;
+                String label = item.optString("catalogName", item.optString("name"));
+                String id = CatalogProduct.productId(chain, item.optString("productId"));
+                if (!id.isEmpty() && "Товар без названия".equals(label))
+                    label = "Артикул Ашана " + id + " (название недоступно)";
+                items.add(new PurchaseTotals.Item(label, item.optDouble("paid", 0)));
             }
             String id = receipt.optString("url");
             try {

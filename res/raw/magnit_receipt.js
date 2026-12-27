@@ -2,7 +2,7 @@
     var panel = document.querySelector('.unit-transaction-detail');
     var text = panel ? panel.innerText : '';
     var body = document.body ? document.body.innerText : '';
-    if (/Не удалось загрузить данные/i.test(body)) return JSON.stringify({ready:false, unavailable:true});
+    if (((!panel || !window.__esiMagnitTarget || !window.__esiMagnitTarget.time || body.indexOf(text)<0) && /Не удалось загрузить данные/i.test(body)) || /Не удалось загрузить данные/i.test(text)) return JSON.stringify({ready:false, unavailable:true});
     if (!panel) return JSON.stringify({ready:false});
     // The sum container also contains quantity and unit price. Read just the first currency amount.
     function cents(value) {
@@ -39,7 +39,7 @@
         window.__esiMagnitStable = {signature:signature, since:Date.now()};
         return JSON.stringify({ready:false});
     }
-    if (!valid || Date.now() - window.__esiMagnitStable.since < 1200) return JSON.stringify({ready:false, inconsistent:!!items.length});
+    if (!valid || Date.now() - window.__esiMagnitStable.since < 1200) return JSON.stringify({ready:false, inconsistent:!!items.length,emptyDetail:!items.length && !!date && total!==null});
     return JSON.stringify({ready:true, schema:2, url:location.href,
         date:date[3]+'-'+date[2]+'-'+date[1], items:items, paid:total/100,
         base:(base === null ? itemTotal : base)/100, roundingCents:reference-itemTotal, saving:0});

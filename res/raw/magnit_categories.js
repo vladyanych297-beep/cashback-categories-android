@@ -1,6 +1,15 @@
 (function () {
     var text = document.body ? document.body.innerText : '';
     var isBase = function(name) { return /^базов[а-яё]*\s+к[еэ]шб[еэ]к/i.test(name.trim()); };
+    function distinct(list) {
+        var unique = new Map();
+        list.forEach(function(item) {
+            var key = item.base ? '#base' : item.name.toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
+            var old = unique.get(key);
+            if (!old || (item.selected && !old.selected)) unique.set(key,item);
+        });
+        return Array.from(unique.values());
+    }
     var next = '__NEXT_MONTH__';
     var nextTab = Array.from(document.querySelectorAll('button,[role="tab"]')).find(function(b) {
         return new RegExp('^' + next + '(?:\\s|$)', 'i').test(b.innerText.trim());
@@ -21,6 +30,7 @@
                 return title && rate ? {name:title.innerText.trim(), rate:Number(rate.replace(',', '.')), selected:true} : null;
             }).filter(Boolean);
             chosen.forEach(function(item) { item.base = isBase(item.name); if(item.base)item.allowsDiscounted=false; });
+            chosen = distinct(chosen);
             if (chosen.length) return JSON.stringify({ready:true, readOnly:true, limit:chosen.length,
                 month:'Действующие категории Магнита — __CURRENT_MONTH__', items:chosen});
         }
@@ -39,6 +49,7 @@
         item.terms=lines.slice(1).filter(function(s){return !/^[0-9]+%$/.test(s)}).join(' ');
         seen[name] = true; items.push(item);
     });
+    items = distinct(items);
     var heading = (text.match(/Выберите[^\n]+категори[^\n]*/) || [])[0] || '';
     var selected = document.querySelector('[role="tab"][aria-selected="true"]');
     if (!heading && selected) heading = 'Категории Магнита — ' + selected.innerText.trim();

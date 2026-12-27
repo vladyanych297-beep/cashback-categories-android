@@ -19,6 +19,19 @@
     var invalid = false, sum = 0;
     var items = nodes.map(function (node) {
         var name = api.text(node.querySelector('[class*="styles_puchaseProductCard_nameText__"]'));
+        var id = node.getAttribute('gima_id') || node.getAttribute('data-gima-id') || '';
+        if (!name || /^товар без названия$/i.test(name)) {
+            name = '';
+            var label = node.querySelector('[class*="styles_puchaseProductCard_name__"]');
+            var image = node.querySelector('img[alt]');
+            var link = node.querySelector('a[title]');
+            var candidates = [label && (label.innerText || label.textContent), image && image.alt, link && link.title];
+            candidates.some(function(raw) {
+                var value = String(raw||'').split(/\n|·/)[0].replace(/\s+/g,' ').trim();
+                if (!/[а-яёa-z]{2}/i.test(value) || /₽|^товар без названия|^фото|^изображение|^нет фото|^артикул/i.test(value)) return false;
+                name = value; return true;
+            });
+        }
         var right = node.querySelector('[class*="styles_puchaseProductCard_alignRight__"]');
         var cents = api.money(api.text(right && right.querySelector('[class*="styles_price__"]')));
         var qtyText = api.text(node.querySelector('[class*="styles_puchaseProductCard_name__"]'));
@@ -26,7 +39,7 @@
         if (cents === null || cents < 0) { invalid = true; cents = 0; }
         sum += cents;
         return {name:name || 'Товар без названия', paid:cents / 100, quantity:qty ? Number(qty[1].replace(',', '.')) : 1,
-            cashbackEligible:!!name, productId:node.getAttribute('gima_id') || ''};
+            cashbackEligible:!!name, productId:id};
     });
     // Product lines are listed before the receipt-level redemption of loyalty points.
     var redemptions = totals.map(api.text).filter(function (value) { return /^Списано баллов(?:\s|$)/i.test(value); });
