@@ -83,9 +83,14 @@ $env:ANDROID_HOME = $sdkDir
 if ($LASTEXITCODE -ne 0) { throw 'Gradle APK build failed' }
 $unsignedApk = Join-Path $buildDir 'gradle\outputs\apk\release\cashback-release-unsigned.apk'
 if ($releaseSigning) {
-    $distDir = Join-Path $env:USERPROFILE $(if ($TestBuild) { 'Yandex.Disk\Distrib\Cashback-Test' } else { 'Yandex.Disk\Distrib\RuStore' })
+    $distDir = Join-Path $env:USERPROFILE $(if ($TestBuild) { 'Yandex.Disk\Distrib\Cashback\Test' } else { 'Yandex.Disk\Distrib\Cashback\Rustore' })
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
     $outputName = if ($TestBuild) { "cashback-categories-test-$versionName-$buildId.apk" } else { "cashback-categories-free-$versionName.apk" }
+    foreach ($existing in Get-ChildItem -LiteralPath $distDir -File -Filter '*.apk') {
+        if ($existing.Name -match '^(?:cashback-categories-(?:free|test)|lenta-cashback)-(\d+\.\d+\.\d+)(?:-|\.apk$)' -and [version]$Matches[1] -gt [version]$versionName) {
+            throw 'A newer APK already exists in this release directory.'
+        }
+    }
     $outputApk = Join-Path $distDir $outputName
     try {
         $env:LENTA_RELEASE_SIGNING_PASSWORD = [System.IO.File]::ReadAllText($releasePasswordFile, [System.Text.Encoding]::UTF8).Trim()
@@ -108,6 +113,21 @@ if ($releaseSigning) {
     $sha256 = (Get-FileHash -LiteralPath $outputApk -Algorithm SHA256).Hash.ToLowerInvariant()
     $checksumPath = "$outputApk.sha256"
     [System.IO.File]::WriteAllText($checksumPath, "$sha256  $([System.IO.Path]::GetFileName($outputApk))`n", [System.Text.UTF8Encoding]::new($false))
+    # Keep the newest verified release of this edition only.
+    if ((Get-FileHash -LiteralPath $outputApk).Hash -ne $sha256) { throw 'APK changed during release' }
+    $prefix = [IO.Path]::GetFileName($outputApk).Split([string[]]@($versionName), [StringSplitOptions]::None)[0]
+    $pattern = '^' + [regex]::Escape($prefix) + '(\d+\.\d+\.\d+)(?:-(\d{8}T\d{6}Z)-[a-f0-9]+)?\.apk$'
+    foreach ($previous in Get-ChildItem -LiteralPath $distDir -File -Filter '*.apk') {
+        if ($previous.FullName -eq $outputApk -or $previous.Name -notmatch $pattern) { continue }
+        $older = [version]$Matches[1] -lt [version]$versionName
+        $priorTest = $prefix -eq 'cashback-categories-test-' -and $Matches[1] -eq $versionName -and $previous.Name -lt [IO.Path]::GetFileName($outputApk)
+        if ($older -or $priorTest) {
+            foreach ($suffix in '', '.sha256', '.idsig') {
+                $obsolete = $previous.FullName + $suffix
+                if (Test-Path -LiteralPath $obsolete -PathType Leaf) { Remove-Item -LiteralPath $obsolete }
+            }
+        }
+    }
 }
 
 Write-Output $outputApk
