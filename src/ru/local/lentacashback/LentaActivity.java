@@ -89,6 +89,7 @@ public final class LentaActivity extends Activity {
     private static final String HISTORY_JS = "(function(){" +
             "var visible=function(e){if(!e.getBoundingClientRect)return true;var r=e.getBoundingClientRect();return r.width>0&&r.height>0};" +
             "var body=document.body?document.body.innerText:'';" +
+            "if(body.includes('Произошла техническая ошибка при запуске')&&body.includes('Попробуйте обновить страницу'))return JSON.stringify({technicalError:true});" +
             "var tab=Array.from(document.querySelectorAll('[role=tab]')).find(function(e){return visible(e)&&['Магазины','Магазин'].indexOf(e.textContent.trim())>=0});" +
             "if(!tab)tab=Array.from(document.querySelectorAll('button.segment,[role=tablist] button,[role=tablist] a,[role=tablist] span')).find(function(e){return ['Магазины','Магазин'].indexOf(e.textContent.trim())>=0 && e.children.length===0});" +
             "var shop=tab&&(tab.closest('[role=tab],button,a')||tab);" +
@@ -267,7 +268,7 @@ public final class LentaActivity extends Activity {
     }
 
     private void beginSync() {
-        journal.begin();historyComplete=false;failedReceipts=0;detailRetries=0;
+        historyReloads=0;journal.begin();historyComplete=false;failedReceipts=0;detailRetries=0;
         reviewRequested = false;
         phase = Phase.HISTORY;
         targetIndex = -1;
@@ -390,7 +391,16 @@ public final class LentaActivity extends Activity {
         });
     }
 
+    private int historyReloads;
     private void processHistory(JSONObject data) {
+        if(data.optBoolean("technicalError")) {
+            if (++historyReloads > 2) {
+                stopSync("Ошибка сайта Ленты. Чеки сохранены. Повторите обновление позже.");
+                showDashboard(); return;
+            }
+            say("Ошибка сайта Ленты. Повторяю загрузку истории…");
+            web.loadUrl(HISTORY); scheduleTick(3500); return;
+        }
         if (data.optBoolean("switching")) {
             say("Переключаю историю на вкладку «Магазины»…");
             scheduleTick(1200);
@@ -474,7 +484,9 @@ public final class LentaActivity extends Activity {
         if(targetIndex>=receiptCount)finishImport();else if(reload){web.loadUrl(HISTORY);scheduleTick(1100);}else scheduleTick(60);
     }
     private void finishImport(){
-        historyComplete=failedReceipts==0;journal.finish(historyComplete);openCategories();
+        historyComplete=failedReceipts==0;
+        if(historyComplete) receipts=journal.reconcile(receipts,PREFS+"_receipts");
+        journal.finish(historyComplete);openCategories();
     }
 
     private void openCategories() {

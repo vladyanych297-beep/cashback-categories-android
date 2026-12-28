@@ -435,6 +435,7 @@ abstract class StoreActivity extends Activity {
             scheduleTick(1100);
         } else {
             historyComplete = failedReceipts == 0 && historyNotice.isEmpty();
+            if(historyComplete) receipts=journal.reconcile(receipts,"receipts");
             journal.finish(historyComplete);
             prefs().edit().putBoolean("history_complete", historyComplete).putInt("history_failed", failedReceipts)
                     .putInt("receipt_schema", receiptSchemaVersion()).apply();

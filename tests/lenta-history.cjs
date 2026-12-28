@@ -44,3 +44,5 @@ assert.equal(detail.url, 'https://lenta.com/my-account/order/shop/45%2F2026-10-2
 assert.equal(detail.paid, 100);
 assert.equal(detail.items[0].name, 'Сметана');
 console.log('PASS: both store tab labels, receipt links, mobile receipt parsing and canonical identity.');
+
+assert.equal(JSON.parse(vm.runInNewContext(script('HISTORY_JS'), {document:{body:{innerText:'Произошла техническая ошибка при запуске. Попробуйте обновить страницу.'}}})).technicalError,true);

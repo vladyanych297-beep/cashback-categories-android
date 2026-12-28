@@ -44,6 +44,15 @@ public final class SyncFeaturesProbe extends Instrumentation {
             if(!"partial".equals(call(journal,"state",none)))throw new AssertionError("Interrupted import not recovered");
             call(journal,"finish",new Class[]{boolean.class},true);
             if(!(Boolean)call(journal,"complete",none))throw new AssertionError("Completed import not recorded");
+            call(journal,"begin",none);
+            call(journal,"found",new Class[]{int.class},1);
+            call(journal,"read",read,source,receipt);
+            JSONArray mixed=new JSONArray().put(receipt).put(new JSONObject(receipt.toString()).put("url","another")).put(receipt);
+            Class<?>[] reconcile={JSONArray.class,String.class};
+            JSONArray actual=(JSONArray)call(journal,"reconcile",reconcile,mixed,"receipts");
+            if(actual.length()!=1 || !"receipt:123".equals(actual.getJSONObject(0).getString("url")))throw new AssertionError("Stale receipt");
+            call(journal,"begin",none); call(journal,"failed",none);
+            if(call(journal,"reconcile",reconcile,mixed,"receipts")!=mixed)throw new AssertionError("Partial import replaced history");
         } finally {preferences.edit().clear().commit();context.deleteSharedPreferences(name);}
     }
     private void httpAuthTest()throws Exception {
@@ -61,7 +70,12 @@ public final class SyncFeaturesProbe extends Instrumentation {
                 browser.getWebViewClient().onReceivedHttpError(browser,request,new android.webkit.WebResourceResponse("text/plain","UTF-8",401,"Unauthorized",java.util.Collections.emptyMap(),new java.io.ByteArrayInputStream(new byte[0])));
                 java.lang.reflect.Field polls=owner.getDeclaredField("unauthorizedPolls");polls.setAccessible(true);
                 if(polls.getInt(activity)<=0)throw new AssertionError(name+" did not defer transient 401");
-                polls.setInt(activity,13);java.lang.reflect.Method tick=owner.getDeclaredMethod("tick");tick.setAccessible(true);tick.invoke(activity);
+                polls.setInt(activity,13);java.lang.reflect.Method tick=owner.getDeclaredMethod("tick");tick.setAccessible(true);
+                if(name.equals("LentaActivity")){
+                    for(int attempt=0;attempt<4;attempt++)call(activity,"verifyLogin",new Class[]{boolean.class},true);
+                    if(!"AUTH".equals(String.valueOf(phase.get(activity))))throw new AssertionError("Lenta skipped session recheck");
+                    for(int attempt=0;attempt<4;attempt++)call(activity,"verifyLogin",new Class[]{boolean.class},true);
+                } else tick.invoke(activity);
                 if(!"IDLE".equals(String.valueOf(phase.get(activity)))||!((android.widget.TextView)status.get(activity)).getText().toString().contains("Войдите"))throw new AssertionError(name+" did not open login after bounded 401 recovery");
                 Object journal=jf.get(activity);call(journal,"begin",new Class[]{});phase.set(activity,history);
                 browser.getWebViewClient().onReceivedHttpError(browser,request,new android.webkit.WebResourceResponse("text/plain","UTF-8",500,"Error",java.util.Collections.emptyMap(),new java.io.ByteArrayInputStream(new byte[0])));

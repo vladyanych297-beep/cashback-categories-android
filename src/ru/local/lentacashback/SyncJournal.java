@@ -25,7 +25,29 @@ final class SyncJournal {
     int count(String name) { return prefs.getInt(key(name),0); }
     String text(String name) { return prefs.getString(key(name),""); }
     void attempt() { prefs.edit().putString(key("attempt"),now()).putString(key("error"),"").apply(); }
+    private final java.util.Set<String> seen = new java.util.HashSet<>();
+    // A previous import can belong to another account. Only a full pass replaces the active list.
+    JSONArray reconcile(JSONArray rows, String storageKey) {
+        if (!running() || count("failed") != 0 || count("found") != count("read")+count("reused")) return rows;
+        JSONArray active = new JSONArray();
+        java.util.Set<String> unique = new java.util.HashSet<>();
+        for (int i=0; i<rows.length(); i++) {
+            JSONObject row=rows.optJSONObject(i);
+            if (row==null) continue;
+            String url=row.optString("url");
+            if (!seen.contains(url) || !unique.add(url)) continue;
+            try {
+                LocalDate day=LocalDate.parse(row.optString("date"));
+                if (!day.isBefore(AnalysisWindow.start(LocalDate.now())) && !day.isAfter(LocalDate.now())) active.put(row);
+            } catch (Exception invalid) { return rows; }
+        }
+        if (active.length()!=rows.length()) {
+            prefs.edit().putString(key("previous_receipts"),rows.toString()).putString(storageKey,active.toString()).apply();
+        }
+        return active;
+    }
     void begin() {
+        seen.clear();
         prefs.edit().putString(key("state"),"running").putString(key("start"),AnalysisWindow.start(LocalDate.now()).toString())
                 .putString(key("end"),LocalDate.now().toString()).putString(key("error"),"")
                 .putInt(key("found"),0).putInt(key("read"),0).putInt(key("reused"),0).putInt(key("failed"),0).apply();
@@ -81,12 +103,13 @@ final class SyncJournal {
         } catch(Exception invalid){return false;}
         for(int i=0;i<receipts.length();i++) {
             JSONObject row=receipts.optJSONObject(i);
-            if(usable(row) && row.optString("url").equals(saved.optString("receipt")) && digest(row.toString()).equals(saved.optString("content")))return true;
+            if(usable(row) && row.optString("url").equals(saved.optString("receipt")) && digest(row.toString()).equals(saved.optString("content"))){seen.add(row.optString("url"));return true;}
         }
         return false;
     }
     void read(JSONObject summary, JSONObject receipt) {
         increment("read");
+        if(receipt!=null) seen.add(receipt.optString("url"));
         if(summary==null || summary.optString("url").isEmpty() || !summary.optBoolean("cacheable",true) || !usable(receipt))return;
         try {
             JSONObject all=checkpoints();
