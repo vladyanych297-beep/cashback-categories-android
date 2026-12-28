@@ -77,6 +77,13 @@ public final class SyncFeaturesProbe extends Instrumentation {
                     for(int attempt=0;attempt<4;attempt++)call(activity,"verifyLogin",new Class[]{boolean.class},true);
                 } else tick.invoke(activity);
                 if(!"IDLE".equals(String.valueOf(phase.get(activity)))||!((android.widget.TextView)status.get(activity)).getText().toString().contains("Войдите"))throw new AssertionError(name+" did not open login after bounded 401 recovery");
+                if(name.equals("LentaActivity")){
+                    java.lang.reflect.Field retries=owner.getDeclaredField("historyReloads"),count=owner.getDeclaredField("receiptCount");
+                    retries.setAccessible(true);count.setAccessible(true);
+                    retries.setInt(activity,2); count.setInt(activity,10);
+                    call(activity,"advanceReceipt",new Class[]{boolean.class},false);
+                    if(retries.getInt(activity)!=0)throw new AssertionError("Lenta retries leaked across receipts");
+                }
                 Object journal=jf.get(activity);call(journal,"begin",new Class[]{});phase.set(activity,history);
                 browser.getWebViewClient().onReceivedHttpError(browser,request,new android.webkit.WebResourceResponse("text/plain","UTF-8",500,"Error",java.util.Collections.emptyMap(),new java.io.ByteArrayInputStream(new byte[0])));
                 if(!"partial".equals(call(journal,"state",new Class[]{})))throw new AssertionError(name+" did not preserve incomplete state on HTTP500");

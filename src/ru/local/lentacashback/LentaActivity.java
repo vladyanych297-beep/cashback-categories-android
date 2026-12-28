@@ -399,7 +399,13 @@ public final class LentaActivity extends Activity {
                 showDashboard(); return;
             }
             say("Ошибка сайта Ленты. Повторяю загрузку истории…");
-            web.loadUrl(HISTORY); scheduleTick(3500); return;
+            final int retryIndex=targetIndex;
+            final long retryGeneration=evaluationId;
+            handler.postDelayed(() -> {
+                if(phase!=Phase.HISTORY || targetIndex!=retryIndex || evaluationId!=retryGeneration || isFinishing() || isDestroyed()) return;
+                web.loadUrl(HISTORY); scheduleTick(1800);
+            }, 2500L * historyReloads);
+            return;
         }
         if (data.optBoolean("switching")) {
             say("Переключаю историю на вкладку «Магазины»…");
@@ -480,6 +486,8 @@ public final class LentaActivity extends Activity {
     }
     private void advanceReceipt(){advanceReceipt(true);}
     private void advanceReceipt(boolean reload){
+        // Limit consecutive failures for one list position, not unrelated errors across the whole import.
+        historyReloads=0;
         targetIndex++;attempts=0;detailRetries=0;phase=Phase.HISTORY;
         if(targetIndex>=receiptCount)finishImport();else if(reload){web.loadUrl(HISTORY);scheduleTick(1100);}else scheduleTick(60);
     }
