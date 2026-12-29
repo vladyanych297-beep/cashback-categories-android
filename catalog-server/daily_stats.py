@@ -10,7 +10,7 @@ MSK = timezone(timedelta(hours=3))
 STORES = {'auchan':'Ашан','lenta':'Лента','magnit':'Магнит','perekrestok':'Перекрёсток','pyaterochka':'Пятёрочка'}
 LABELS = {'free':'Обычная', 'test':'Тестовая', 'unknown':'Без метки'}
 # Only release numbers, never arbitrary client-provided strings.
-RELEASES = {'1.4.27', '1.4.28'}
+RELEASES = {'1.4.27', '1.4.28', '1.4.29', '1.4.30'}
 BUILDS = {f'{kind}/{v}':(kind,v) for kind in ('free','test') for v in RELEASES}
 
 
