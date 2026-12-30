@@ -176,6 +176,20 @@ final class CatalogDictionary extends SQLiteOpenHelper {
         }
         SQLiteDatabase db = getWritableDatabase(); db.beginTransaction();
         try {
+            JSONArray identities = value.optJSONArray("identities");
+            if (identities != null) {
+                if (!"auchan".equals(chain) || identities.length() > 50000) throw new java.io.IOException("Invalid identity list");
+                for (int i = 0; i < identities.length(); i++) {
+                    JSONObject item = identities.getJSONObject(i);
+                    String id = item.getString("product_id"), name = item.getString("name");
+                    if (id.isEmpty() || !id.equals(CatalogProduct.productId(chain, id))) throw new java.io.IOException("Invalid ID");
+                    ContentValues identity = new ContentValues();
+                    identity.put("chain", chain); identity.put("product_id", id); identity.put("name", name);
+                    identity.put("category", categoryPath(chain, name, item));
+                    identity.put("source_url", item.getString("source_url"));
+                    db.insertWithOnConflict("identities", null, identity, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
             db.delete("rules", "chain=?", new String[]{chain});
             for (Map.Entry<String, String> rule : parsedRules.entrySet()) {
                 ContentValues entry = new ContentValues(); entry.put("chain", chain); entry.put("prefix", rule.getKey()); entry.put("category", rule.getValue());

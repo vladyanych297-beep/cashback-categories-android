@@ -35,6 +35,7 @@ def initialize(path):
         db.execute('PRAGMA journal_mode=WAL')
         catalog.initialize(db)
         daily_stats.initialize(db)
+        db.execute('CREATE TABLE IF NOT EXISTS retry_catalog(key TEXT PRIMARY KEY, due INTEGER NOT NULL)')
         db.execute('''CREATE TABLE IF NOT EXISTS observations (
           key TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL,
           product_id TEXT NOT NULL, barcode TEXT NOT NULL,
@@ -149,6 +150,10 @@ class Application:
             if env['PATH_INFO'] == '/v1/recognize-products':
                 result['chain'] = rows[0][1]
                 result['results'] = self.recognize(rows)
+                with connect(self.path) as db:
+                    db.executemany('INSERT OR IGNORE INTO retry_catalog VALUES(?,?)',
+                                   [(row[0],int(time.time())+3600) for row,answer in zip(rows,result['results'])
+                                    if answer['status']!='official_exact'])
             body = reply('200 OK', result)
             return daily_stats.sent(body, self.path, bucket, result.get('results'))
         except sqlite3.Error:
@@ -230,16 +235,22 @@ class Application:
                 db.execute('BEGIN IMMEDIATE')
                 existing = [{'chain': chain, 'name': n, 'category': json.loads(c), 'source_url': u}
                             for n, c, u in db.execute('SELECT name,category,source_url FROM catalog_products WHERE chain=?', (chain,))]
-                catalog.publish(db, existing + discovered, {chain})
                 for row in discovered:
                     if row.get('product_id'):
                         db.execute('INSERT OR REPLACE INTO catalog_identities VALUES(?,?,?,?,?,?)',
                                    (chain, row['product_id'], row['name'], json.dumps(row['category'], ensure_ascii=False),
                                     row['source_url'], int(time.time())))
+                catalog.publish(db, existing + discovered, {chain})
         with connect(self.path) as db:
+            rules = catalog.load_rules(observations[0][1]) if observations else []
             for observation, result in zip(observations, results):
                 if result['status'] != 'official_exact':
+                    match = catalog.classify(db, observation[1], observation[2], rules)
+                    if match and match['basis']=='name_rule':
+                        result['suggestion'] = dict(match,confidence='approximate')
                     continue
+                result['confidence'] = 'verified'
+                db.execute('DELETE FROM retry_catalog WHERE key=?',(observation[0],))
                 key, chain, *_ = observation
                 db.execute('INSERT OR REPLACE INTO observation_categories VALUES(?,?,?,?,?)',
                            (key, chain, json.dumps(result['category'], ensure_ascii=False), 'official_id' if result.get('product_id') else 'official_exact', time.time_ns()))

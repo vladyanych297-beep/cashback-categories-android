@@ -36,7 +36,7 @@ final class CatalogRecognition {
         return found;
     }
     static boolean drain(CatalogReports reports, Task task, int requests) throws Exception {
-        boolean unresolved = false;
+        boolean unresolved = false, approximate = false;
         for (int request = 0; request < requests && !task.cancelled && reports.enabled(); request++) {
             CatalogReports.Batch batch = reports.batch();
             if (batch.products.length() == 0) return false;
@@ -65,7 +65,15 @@ final class CatalogRecognition {
                 JSONObject response = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
                 int found = validate(batch, response);
                 if (task.cancelled || !reports.enabled()) return false;
-                if (found > 0) {
+                int hints = 0;
+                JSONArray answers = response.getJSONArray("results");
+                for (int i = 0; i < answers.length(); i++) {
+                    JSONObject hint = answers.getJSONObject(i).optJSONObject("suggestion");
+                    if (hint != null && "name_rule".equals(hint.optString("basis"))
+                            && "approximate".equals(hint.optString("confidence"))) hints++;
+                }
+                approximate |= hints > 0;
+                if (found > 0 || hints > 0) {
                     try (CatalogDictionary catalog = new CatalogDictionary(reports.context)) {
                         if (!catalog.download(batch.chain, true, null)) throw new java.io.IOException("Catalog download unavailable");
                         catalog.saveIdentities(batch, response.getJSONArray("results"));
@@ -73,9 +81,10 @@ final class CatalogRecognition {
                 }
                 if (task.cancelled || !reports.enabled()) return false;
                 reports.acknowledge(batch, response.getJSONArray("results"));
-                unresolved |= found < batch.products.length();
-                reports.notice(unresolved ? "Часть названий не найдена в доступном каталоге. Исходные покупки сохранены; проверим при следующем обновлении чеков."
-                        : "Найденные категории загружены.");
+                unresolved |= found + hints < batch.products.length();
+                reports.notice((approximate ? "Группы «по названию» приблизительные. " : "")
+                        + (unresolved ? "Часть товаров не определена. Сервер повторит проверку по расписанию."
+                        : "Найденные категории загружены."));
             } finally { c.disconnect(); task.connection = null; }
         }
         return !task.cancelled && reports.enabled() && reports.batch().products.length() > 0;

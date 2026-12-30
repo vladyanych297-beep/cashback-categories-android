@@ -132,7 +132,10 @@ public final class CatalogRecognitionProbe extends Activity {
                     check(reports.batch().products.length() == 1, "deadline deferral never discards names");
                     reports.acknowledge(b);
                     reports.enqueue("lenta", receipts());
-                    check(reports.batch().products.length() == 1, "previously sent unresolved name retried on refresh");
+                    check(reports.batch().products.length() == 0, "unchanged product not sent again");
+                    reports.consent(false);
+                    reports.consent(true);
+                    reports.enqueue("lenta", receipts());
                     offline = true;
                     boolean failed = false;
                     try { CatalogRecognition.drain(reports, new CatalogRecognition.Task(), 1); } catch (IOException expected) { failed = true; }

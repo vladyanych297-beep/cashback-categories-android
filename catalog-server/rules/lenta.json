@@ -424,5 +424,6 @@
 {"prefix":"онигири","whole":true,"category":["Готовая еда"]},
 {"prefix":"сырники классические","whole":true,"category":["Готовая еда"]},
 {"prefix":"уголь древесный","whole":true,"category":["Товары для дома"]},
-{"prefix":"гель для розжига","whole":true,"category":["Товары для дома"]}
+{"prefix":"гель для розжига","whole":true,"category":["Товары для дома"]},
+{"prefix":"фигурка лента мини лента","whole":true,"category":["Коллекционные фигурки"]}
 ]}

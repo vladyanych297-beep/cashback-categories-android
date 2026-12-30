@@ -38,6 +38,7 @@ class DailyStatsTest(unittest.TestCase):
             for private in ('Тестовое молоко','Тестовый товар','private-value'):
                 self.assertNotIn(private,message)
             self.assertIn('повторных 6',message)
+            self.assertIn('Магнит · 0 / 1 / 0 / 1',message)
 
     def test_interrupted_and_legacy(self):
         reply = self.request('test/1.4.27')

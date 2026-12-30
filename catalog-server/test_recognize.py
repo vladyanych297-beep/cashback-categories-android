@@ -101,7 +101,37 @@ class ImmediateRecognitionTests(unittest.TestCase):
     def test_not_found_is_not_a_classification(self):
         with patch('live_lookup.fetch', return_value={}), patch('live_lookup.lookup_lenta', return_value=[]):
             result = self.call()
-        self.assertEqual(result['results'][0], {'name': self.row['name'], 'status': 'not_found'})
+        row = result['results'][0]
+        self.assertEqual(row['status'], 'not_found')
+        self.assertEqual(row['suggestion']['confidence'],'approximate')
+        self.assertNotIn('category',row)
+
+    def test_rule_response_and_metrics_all_chains(self):
+        self.app = Application(self.path)
+        for chain in catalog.HOSTS:
+            name = 'Моцарелла 200г' if chain in ('perekrestok','pyaterochka') else 'Молоко 1л'
+            row = self.call(chain,[name])['results'][0]
+            self.assertEqual(row['suggestion']['basis'],'name_rule')
+        with connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT sum(hints),sum(exact) FROM daily_metrics').fetchone(),(5,0))
+
+    def test_retry_once_after_deadline(self):
+        from retry_catalog import retry
+        self.app = Application(self.path)
+        self.call()
+        (self.path.parent/'retry-stores.json').write_text('{"lenta_store":71}',encoding='utf8')
+        with patch('live_lookup.fetch',return_value={}),patch('live_lookup.lookup_lenta',return_value=[self.row]) as lookup:
+            retry(self.path)
+            self.assertFalse(lookup.called)
+            with connect(self.path) as db:
+                db.execute("UPDATE retry_catalog SET due=0")
+            retry(self.path)
+            retry(self.path)
+            self.assertEqual(lookup.call_count,1)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM retry_catalog').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT sum(requests) FROM daily_metrics').fetchone()[0],1)
+
 
 class GimaRecognitionTests(unittest.TestCase):
     def test_gima_cache_does_not_create_short_name_alias_or_cross_chain_match(self):

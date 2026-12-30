@@ -80,6 +80,11 @@ def publish(db, rows, chains):
             subset = [v for v in values if v[0] == chain]
             entries = [{'name': v[2], 'category': json.loads(v[3]), 'source_url': v[4]} for v in subset]
             payload = {'schema': 1, 'chain': chain, 'products': entries, 'rules': load_rules(chain)}
+            if chain == 'auchan':
+                payload['identities'] = [
+                    dict(product_id=i, name=n, category=json.loads(c), source_url=u)
+                    for i,n,c,u in db.execute("SELECT product_id,name,category,source_url FROM catalog_identities WHERE chain=? ORDER BY product_id",(chain,))
+                    if i.isascii() and i.isdigit() and official(chain,u)]
             stable = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
             revision = hashlib.sha256(stable).hexdigest()
             payload['revision'] = revision
@@ -181,7 +186,10 @@ def resolve(path, limit=200):
                 if product_id:
                     identity = db.execute('SELECT category FROM catalog_identities WHERE chain=? AND product_id=?',
                                           (chain, product_id)).fetchone()
-                    found = {'category': json.loads(identity[0]), 'basis': 'official_id'} if identity else None
+                    found = {'category': json.loads(identity[0]), 'basis': 'official_id'} if identity else classify(db, chain, name, rules)
+                    if not identity and found and found['basis'] == 'official_exact':
+                        # A matching title cannot verify an unmatched SKU.
+                        found = None
                 else:
                     found = classify(db, chain, name, rules)
                 category = json.dumps(found['category'], ensure_ascii=False) if found else ''
@@ -231,7 +239,10 @@ def main():
     parser.add_argument('--pages', type=Path)
     args = parser.parse_args()
     path = args.data/'catalog.sqlite3'
-    if args.action == 'resolve': print(json.dumps(resolve(path)))
+    if args.action == 'resolve':
+        from retry_catalog import retry
+        retry(path)
+        print(json.dumps(resolve(path)))
     else:
         from server import connect
         with connect(path) as db:
