@@ -1,5 +1,9 @@
 """Moscow-day counters only. No client, product, request or network identifiers."""
 import argparse
+import hmac
+import ipaddress
+import secrets
+import threading
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import logging
@@ -23,10 +27,59 @@ def initialize(db):
         PRIMARY KEY(day,chain,edition,version))""")
 
 
+    db.execute("CREATE TABLE IF NOT EXISTS daily_audience(day TEXT PRIMARY KEY, audience INTEGER, missing INTEGER DEFAULT 0)")
+    db.execute("INSERT OR IGNORE INTO daily_audience(day,audience) VALUES (?,0)",(datetime.now(MSK).date().isoformat(),))
     columns = {r[1] for r in db.execute("pragma table_info(daily_metrics)")}
     for name in ('hints','by_id'):
         if name not in columns:
             db.execute(f"ALTER TABLE daily_metrics ADD COLUMN {name} INTEGER DEFAULT 0")
+
+
+class Audience:
+    """Single server process. Persist only aggregates in the report database."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.day = datetime.now(MSK).date()
+        self.key = secrets.token_bytes(32)
+        self.seen = set()
+
+    def expire(self):
+        with self.lock:
+            if datetime.now(MSK).date() != self.day:
+                self.reset()
+
+    def schedule(self):
+        self.expire()
+        midnight = datetime.combine(self.day + timedelta(days=1), datetime.min.time(), MSK)
+        timer = threading.Timer(max(1,(midnight-datetime.now(MSK)).total_seconds()), self.schedule)
+        timer.daemon = True
+        timer.start()
+
+    def count(self, db, env, bucket):
+        if bucket[2] != 'free':
+            return
+        day = bucket[0]
+        try:
+            address = ipaddress.ip_address(env.get('REMOTE_ADDR',''))
+            address = getattr(address,'ipv4_mapped',None) or address
+            if address.is_loopback or address.is_unspecified or address.is_multicast:
+                raise ValueError()
+        except ValueError:
+            db.execute("INSERT INTO daily_audience VALUES(?,0,1) ON CONFLICT(day) DO UPDATE SET missing=missing+1",(day,))
+            return
+        with self.lock:
+            if day != self.day.isoformat():
+                self.reset()
+            if day != self.day.isoformat():
+                return
+            digest = hmac.digest(self.key,address.packed,'sha256')
+            self.seen.add(digest)
+            db.execute("""INSERT INTO daily_audience(day,audience) VALUES(?,?)
+                          ON CONFLICT(day) DO UPDATE SET audience=max(audience,excluded.audience)""",
+                       (day,len(self.seen)))
 
 
 def accept(db, env, chain, count, inserted):
@@ -66,6 +119,14 @@ def report(db, day):
              f'Ответов с точным совпадением {total(7)}',
              f'Позиций {total(4)} · новых {total(5)} · повторных {total(4)-total(5)}',
              f'Точных совпадений {total(8)} · без точного ответа {total(9)}']
+    audience = db.execute("SELECT audience,missing FROM daily_audience WHERE day=?", (day.isoformat(),)).fetchone()
+    started = db.execute("SELECT min(day) FROM daily_audience").fetchone()[0]
+    value = '≈ 0' if started and day.isoformat() >= started else 'нет данных'
+    if audience:
+        value = f'≈ {audience[0]}' if audience[0] or not audience[1] else 'нет данных'
+        if audience[1]:
+            value += f' (без IP запросов {audience[1]})'
+    lines.insert(1,'👥 Пользователи обычной версии за сутки (уникальные IP) — '+value)
     if total(10):
         lines.append(f'Ответов только о приёме в очередь {total(10)}')
     lines.extend(['','Запросы / ответы 200 / с совпадением'])

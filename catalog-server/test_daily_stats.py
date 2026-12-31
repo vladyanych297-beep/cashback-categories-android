@@ -28,6 +28,26 @@ class DailyStatsTest(unittest.TestCase):
             'CONTENT_TYPE':'application/json','CONTENT_LENGTH':str(len(raw)),
             'HTTP_X_CASHBACK_BUILD':build,'wsgi.input':io.BytesIO(raw)},lambda s,h:None)
 
+    def test_daily_audience(self):
+        with connect(self.path) as db:
+            audience = self.app.audience
+            for ip,build,chain in [('192.0.2.1','free/1.4.31','auchan'),
+                    ('::ffff:192.0.2.1','free/1.4.30','magnit'),
+                    ('2001:db8::2','free/1.4.31','lenta'),
+                    ('192.0.2.3','test/1.4.31','lenta'),
+                    ('192.0.2.4','','lenta'),('127.0.0.1','free/1.4.31','magnit')]:
+                env = {'REMOTE_ADDR':ip,'HTTP_X_CASHBACK_BUILD':build}
+                audience.count(db,env,daily_stats.accept(db,env,chain,1,1))
+            self.assertEqual(db.execute('SELECT audience,missing FROM daily_audience').fetchone(),(2,1))
+            report = daily_stats.report(db,self.day)
+            self.assertIn('≈ 2',report)
+            self.assertNotIn('192.0.2.',report)
+            old = audience.key
+            audience.day -= daily_stats.timedelta(days=1)
+            audience.expire()
+            self.assertFalse(audience.seen)
+            self.assertNotEqual(old,audience.key)
+
     def test_success_and_isolation(self):
         for build in ('test/1.4.27','free/1.4.27','private-value',''):
             self.assertEqual(json.loads(b''.join(self.request(build)))['results'][0]['status'],'official_exact')

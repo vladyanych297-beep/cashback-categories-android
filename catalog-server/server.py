@@ -83,6 +83,7 @@ class Application:
         self.magnit_store = magnit_store
         self.auchan_merchant = auchan_merchant
         self.lenta_store = lenta_store
+        self.audience = daily_stats.Audience()
         self.path = path
         initialize(path)
         self.lock = threading.Lock()
@@ -146,6 +147,7 @@ class Application:
                 db.executemany('INSERT OR IGNORE INTO observations(key,chain,name,product_id,barcode,first_seen) VALUES(?,?,?,?,?,?)', rows)
                 inserted = db.total_changes - before
                 bucket = daily_stats.accept(db, env, rows[0][1], len(rows), inserted)
+                self.audience.count(db, env, bucket)
             result = {'accepted': len(rows), 'inserted': inserted}
             if env['PATH_INFO'] == '/v1/recognize-products':
                 result['chain'] = rows[0][1]
@@ -286,6 +288,9 @@ def main():
     else:
         from waitress import serve
         logging.basicConfig(filename=args.data/'service.log',level=logging.WARNING,format='%(asctime)s %(levelname)s %(message)s')
-        serve(Application(path, args.lenta_store, args.auchan_merchant, args.magnit_store),host='127.0.0.1',port=8765,threads=4,connection_limit=64,max_request_body_size=MAX_BODY,channel_timeout=20,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
+        app = Application(path, args.lenta_store, args.auchan_merchant, args.magnit_store)
+        app.audience.schedule()
+        serve(app, trusted_proxy='127.0.0.1', trusted_proxy_count=1,
+              trusted_proxy_headers={'x-forwarded-for'},host='127.0.0.1',port=8765,threads=4,connection_limit=64,max_request_body_size=MAX_BODY,channel_timeout=20,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
 
 if __name__ == '__main__':main()
