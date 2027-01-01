@@ -20,9 +20,10 @@
     var history = function () {
         return Array.from(document.querySelectorAll('[class*="styles_purchaseItem__"]')).map(function (card) {
             var value = text(card), no = value.match(/^Покупка,\s*Чек\s*№\s*(\d+)/i);
-            var date = value.match(/от\s+(\d{2})\.(\d{2})\.(\d{4}),\s*(\d{2}:\d{2})/);
+            var date = value.match(/от\s+(\d{2})\.(\d{2})\.(\d{4}),\s*((?:[01]?\d|2[0-3]):[0-5]\d)(?!\d)/);
             var count = value.match(/(?:^|\s)(\d+)\s+товар/), paid = money(text(card.querySelector('[class*="styles_price__"]')));
             if (!no || !date || paid === null) return null;
+            if (date) date[4] = date[4].padStart(5, "0");
             var stamp = iso(date[1], date[2], date[3]);
             if (!stamp) return null;
             var store = value.match(/Магазин:\s*(.+)$/);

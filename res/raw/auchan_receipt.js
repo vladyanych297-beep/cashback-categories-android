@@ -5,8 +5,9 @@
     var header = api.text(dialog.querySelector('header')), identity = header.match(/чек\s*№\s*(\d+),\s*касса\s*№\s*(\d+)/i);
     var info = Array.from(dialog.querySelectorAll('[class*="styles_purchaseDetailTopInfo__"] li'));
     var dateText = info.map(api.text).find(function (s) { return s.indexOf('Дата и время покупки') === 0; }) || '';
-    var date = dateText.match(/(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4}),\s*(\d{2}:\d{2})/i);
+    var date = dateText.match(/(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4}),\s*((?:[01]?\d|2[0-3]):[0-5]\d)(?!\d)/i);
     var months = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+    if (date) date[4] = date[4].padStart(5, "0");
     var stamp = date ? api.iso(date[1], months.indexOf(date[2].toLowerCase()) + 1, date[3]) : '';
     if (!identity || !date || !stamp || expected.number !== identity[1] || expected.date !== stamp || expected.time !== date[4]) return JSON.stringify({ready:false});
     var totals = Array.from(dialog.querySelectorAll('[class*="styles_purchaseDetailMainInfo__"] li'));

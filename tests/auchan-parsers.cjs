@@ -21,12 +21,12 @@ assert.equal(run('history',{...historyDoc,querySelectorAll:s=>s==='h1'?[node('М
 function article(name,paid){
  return {querySelector:s=>s.includes('nameText__')?node(name):s.includes('alignRight__')?{querySelector:()=>node(paid)}:node(`${name}\n123 ₽ / шт · 1шт`),getAttribute:()=> 'synthetic'};
 }
-function receipt({date='2 ноября 2026, 11:23',total='254,90 ₽',rows=[article('Кофе примерный','123,45 ₽'),article('Кофе примерный','123,45 ₽'),article('','8,00 ₽')],number='1',expectedNumber='1',adjustments=[]}={}){
+function receipt({date='2 ноября 2026, 11:23',total='254,90 ₽',rows=[article('Кофе примерный','123,45 ₽'),article('Кофе примерный','123,45 ₽'),article('','8,00 ₽')],number='1',expectedNumber='1',expectedTime='11:23',adjustments=[]}={}){
  const info=[node(`Дата и время покупки\n${date}`),node('Адрес магазина\nТестовый магазин')];
  const totalNode={...node(`Сумма\n${total}`),querySelector:()=>node('Сумма')};
  const dialog={...node(`Покупка\nчек № ${number}, касса № 01`),querySelector:s=>s==='header'?node(`Покупка\nчек № ${number}, касса № 01`):node('3 товара'),querySelectorAll:s=>s.includes('TopInfo')?info:s.includes('MainInfo__')?[totalNode,...adjustments.map(node)]:rows};
  const document={querySelectorAll:s=>s==='[role="dialog"]'?[dialog]:[],body:node('Другой чек от 12 декабря')};
- return run('receipt',document,{window:{__esiAuchanExpected:{number:expectedNumber,date:'2026-11-02',time:'11:23',paid:254.9,itemsCount:3}}});
+ return run('receipt',document,{window:{__esiAuchanExpected:{number:expectedNumber,date:'2026-11-02',time:expectedTime,paid:254.9,itemsCount:3}}});
 }
 const altRow=article('','8,00 ₽'), findPart=altRow.querySelector;
 altRow.querySelector=s=>s==='img[alt]'?{alt:'Сметана 15%'}:findPart(s);
@@ -35,6 +35,17 @@ r=receipt();assert.equal(r.ready,true);assert.equal(r.items.length,3,'identical 
 assert.equal(r.items[0].paid,123.45,'use right-hand total, not rounded unit price');
 assert.equal(r.items[2].paid,8);assert.equal(r.items[2].cashbackEligible,false,'unnamed amount retained without inventing a product');
 assert.equal(r.date,'2026-11-02');assert.equal(r.roundingCents,0);
+for (const hour of ['9:53','09:53','0:53','00:53']) {
+ const expectedTime=hour.padStart(5,'0');
+ const result=receipt({date:'2 ноября 2026, '+hour,expectedTime});
+ assert.equal(result.ready,true);
+ assert.ok(result.url.includes(':'+expectedTime+':'));
+ const card=historyCard('02.11.2026');
+ card.innerText=card.innerText.replace('11:23',hour);
+ assert.equal(run('history',{...historyDoc,querySelectorAll:s=>s==='h1'?[node('Мои покупки')]:[card]}).count,1);
+}
+for (const hour of ['9:54','24:53','9:60','9:530'])
+ assert.equal(receipt({date:'2 ноября 2026, '+hour,expectedTime:'09:53'}).ready,false);
 assert.equal(receipt({number:'9'}).ready,false,'stale receipt identity rejected');
 assert.equal(receipt({date:'1 ноября 2026, 11:23'}).ready,false,'modal date must match the requested purchase');
 assert.equal(receipt({total:'300 ₽'}).ready,false,'payment mismatch rejected');
